@@ -21,6 +21,12 @@ if (config.STATIC_DIR) {
 
 const server = serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, i => log.info('listening', { port: i.port, env: config.NODE_ENV }));
 
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EADDRINUSE') log.error(`Port ${config.PORT} is already in use: another Vess server is probably still running. Stop it with \`lsof -ti tcp:${config.PORT} | xargs kill\`, or start this one on another port with PORT=3001.`);
+  else log.error('server error', { error: errMsg(e) });
+  process.exit(1);
+});
+
 // fill the caches before the first user asks
 ratesCache.warm(); perpsCache.warm(); warmOptions();
 
