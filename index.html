@@ -1,0 +1,1738 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vess · Borrow, lend, loop and trade across DeFi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#070504; --panel:#0e0b09; --panel2:rgba(255,255,255,.045); --line:rgba(255,255,255,.065); --line2:rgba(255,255,255,.1);
+    --surface:linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.012) 38%, rgba(255,255,255,.008)), #0d0a08;
+    --lift:inset 0 1px 0 rgba(255,255,255,.07), 0 1px 2px rgba(0,0,0,.5), 0 30px 70px -30px rgba(0,0,0,.95);
+    --fg:#f3e9df; --fg2:#bfae9f; --mute:#7f6e60;
+    --ember:#ff6a1a; --flame:linear-gradient(95deg,#ffc045 0%,#ff7a1a 45%,#e8361b 100%);
+    --glow:inset 0 1px 0 rgba(255,255,255,.35), 0 0 0 1px rgba(255,120,40,.5), 0 12px 36px -10px rgba(255,90,20,.6);
+    --safe:#f1d9b5; --ok:#ffc045; --risky:#ff7a1a; --over:#ff3b2f; /* one heat scale: cream → amber → ember → red */
+    --display:'Bricolage Grotesque', system-ui, sans-serif; --mono:'JetBrains Mono', ui-monospace, monospace;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; color:var(--fg); font:15px/1.5 var(--display); -webkit-font-smoothing:antialiased;
+    background:var(--bg); min-height:100vh; }
+  body::before, body::after { content:''; position:fixed; inset:0; pointer-events:none; z-index:-1; }
+  body::before { background:
+      radial-gradient(1000px 380px at 50% -200px, rgba(255,112,40,.15), transparent 72%),
+      radial-gradient(600px 240px at 50% -120px, rgba(255,170,80,.08), transparent 70%),
+      radial-gradient(140% 90% at 50% 40%, transparent 55%, rgba(0,0,0,.75) 100%); }
+  body::after { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); opacity:.035; }
+  .wrap { max-width:1320px; margin:0 auto; padding:0 28px; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; } button:disabled { cursor:not-allowed; }
+  .num { font-family:var(--mono); font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .muted { color:var(--mute); }
+  .fire { background:var(--flame); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  :focus-visible { outline:2px solid var(--ember); outline-offset:2px; }
+
+  /* sidebar: one link per product area; new areas (perps, yields…) slot in as links + a data-on section */
+  :root { --side:236px; }
+  .logo { font-weight:800; font-size:22px; letter-spacing:-.03em; display:flex; align-items:center; gap:2px; }
+  .logo b { font-weight:800; }
+  .side { position:fixed; inset:0 auto 0 0; z-index:40; width:var(--side); display:flex; flex-direction:column; padding:20px 14px;
+    border-right:1px solid var(--line); background:linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.008)), #0a0705; }
+  .side .logo { padding:4px 10px 18px; }
+  .side-nav { display:flex; flex-direction:column; gap:2px; }
+  .side-nav .grp { font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--mute); padding:16px 10px 7px; }
+  .side-nav a, .side-nav .soon { display:flex; align-items:center; gap:11px; padding:9px 10px; border-radius:10px; color:var(--fg2); text-decoration:none; font-size:14.5px; font-weight:500; transition:background .15s, color .15s; }
+  .side-nav svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; opacity:.75; }
+  .side-nav a:hover { background:rgba(255,255,255,.045); color:var(--fg); }
+  .side-nav a.on { color:var(--fg); background:linear-gradient(90deg, rgba(255,106,26,.17), rgba(255,106,26,.03)); box-shadow:inset 2px 0 0 var(--ember); }
+  .side-nav a.on svg { color:var(--ember); opacity:1; }
+  .side-nav .soon { opacity:.45; cursor:default; }
+  .side-nav .soon em { margin-left:auto; font-style:normal; font-size:10px; font-weight:600; letter-spacing:.04em; border:1px solid var(--line2); border-radius:5px; padding:0 5px; }
+  .side-foot { margin-top:auto; padding:14px 10px 2px; border-top:1px solid var(--line); display:flex; justify-content:space-between; font-size:13px; color:var(--fg2); }
+  .side-foot b { color:var(--fg); font-weight:500; }
+  .main { margin-left:var(--side); min-width:0; }
+  .scrim { display:none; }
+
+  /* top bar */
+  .topbar { position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:14px; height:64px; padding:0 28px; margin-bottom:4px;
+    background:rgba(7,5,4,.74); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--line); }
+  #pageTitle { margin:0; font-size:17px; font-weight:600; letter-spacing:-.01em; }
+  .burger { display:none; border:1px solid var(--line2); background:none; border-radius:9px; width:38px; height:38px; align-items:center; justify-content:center; }
+  .top-right { margin-left:auto; display:flex; align-items:center; gap:12px; }
+  .ticker { font-size:13px; color:var(--fg2); white-space:nowrap; }
+  .ticker b { color:var(--fg); font-weight:500; }
+  #walletChain { font-size:13px; color:var(--fg2); border:1px solid var(--line2); border-radius:999px; padding:5px 11px; white-space:nowrap; }
+  .btn { border:1px solid var(--line2); background:linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.025)); box-shadow:inset 0 1px 0 rgba(255,255,255,.06); border-radius:10px; padding:9px 16px; font-weight:600; font-size:14px; white-space:nowrap; transition:border-color .15s, background .15s; }
+  .btn:hover:not(:disabled) { border-color:var(--ember); }
+  .btn:disabled { opacity:.4; }
+  #connect.connected { border-color:rgba(255,106,26,.5); }
+  .link { background:none; border:0; padding:0; color:var(--ember); font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+
+  /* hero */
+  .hero { display:grid; grid-template-columns:1.3fr 1fr; gap:40px; align-items:end; padding:30px 0 26px; }
+  h1 { font-size:clamp(28px, 2.7vw, 40px); line-height:1.06; letter-spacing:-.03em; font-weight:700; margin:0; }
+  .hero p { color:var(--fg2); font-size:15.5px; margin:12px 0 0; max-width:560px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); border:1px solid var(--line); border-radius:16px; background:var(--surface); box-shadow:var(--lift); }
+  .stats div { padding:16px 18px; border-left:1px solid var(--line); } .stats div:first-child { border-left:0; }
+  .stats dt { font-size:12px; color:var(--mute); }
+  .stats dd { margin:4px 0 0; font-size:26px; font-weight:600; }
+
+  /* main grid */
+  .grid { display:grid; grid-template-columns:400px 1fr; gap:20px; align-items:start; }
+  .grid > *, .lower > *, .hero > * { min-width:0; } /* let the table scroll inside its panel instead of widening the page */
+  .panel { container-type:inline-size; background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--lift); }
+  .panel-h { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:16px 20px; border-bottom:1px solid var(--line); }
+  .panel-h h2 .muted { font-weight:500; }
+  .panel-h h2 { margin:0; font-size:16px; font-weight:600; letter-spacing:-.01em; }
+  .panel-h .muted { font-size:13px; }
+
+  /* borrow panel */
+  .ticket { position:sticky; top:16px; }
+  .ticket-body { padding:20px; }
+  .field + .field { margin-top:16px; }
+  .field label { display:flex; justify-content:space-between; font-size:13px; color:var(--fg2); margin-bottom:7px; }
+  .field label .tag { font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--ember); border:1px solid rgba(255,106,26,.45); background:rgba(255,106,26,.08); border-radius:5px; padding:0 6px; }
+  .box { display:flex; align-items:center; background:rgba(0,0,0,.38); border:1px solid var(--line); border-radius:13px; padding:4px 4px 4px 16px; box-shadow:inset 0 1px 3px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.03); transition:border-color .2s, box-shadow .2s; }
+  .box:focus-within, .dd.open .dd-btn, .dd-btn:focus-visible { border-color:rgba(255,120,40,.55); box-shadow:inset 0 1px 3px rgba(0,0,0,.6), 0 0 0 4px rgba(255,106,26,.12); outline:0; }
+  .box input { flex:1; min-width:0; border:0; background:none; outline:0; font:600 24px var(--mono); padding:8px 0; }
+  .box input::-webkit-outer-spin-button, .box input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+  .box input[type=number] { -moz-appearance:textfield; }
+  .box .unit { border-radius:9px; background:var(--panel2); border:1px solid var(--line); padding:8px 12px; font-weight:600; font-size:14px; color:var(--fg2); }
+  /* USDC / USDT toggle */
+  .seg { display:flex; gap:2px; padding:3px; border-radius:10px; background:rgba(255,255,255,.04); border:1px solid var(--line); }
+  .seg button { border:0; background:none; border-radius:7px; padding:7px 11px; font-size:13px; font-weight:600; color:var(--mute); transition:color .15s, background .15s; }
+  .seg button.on { color:var(--fg); background:rgba(255,255,255,.09); box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.5); }
+  /* network picker */
+  .dd { position:relative; }
+  .dd-btn { width:100%; display:flex; align-items:center; gap:10px; text-align:left; background:rgba(0,0,0,.38); border:1px solid var(--line); border-radius:13px; padding:12px 14px; box-shadow:inset 0 1px 3px rgba(0,0,0,.6); transition:border-color .2s, box-shadow .2s; }
+  .dd-btn:hover { border-color:var(--line2); }
+  .dd-btn b { font-weight:600; flex:1; } .dd-btn .num { font-size:12px; color:var(--mute); }
+  .dd-btn svg { flex:none; color:var(--mute); transition:transform .2s; } .dd.open .dd-btn svg { transform:rotate(180deg); }
+  .dd-list { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 6px); max-height:320px; overflow:auto; padding:6px; border-radius:14px; border:1px solid var(--line2);
+    background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02)), #120e0b; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 24px 60px -12px rgba(0,0,0,.9); backdrop-filter:blur(12px); }
+  .dd-list button { width:100%; display:flex; justify-content:space-between; gap:12px; border:0; background:none; border-radius:9px; padding:9px 10px; font-size:14px; color:var(--fg2); }
+  .dd-list button:hover, .dd-list button:focus-visible { background:rgba(255,255,255,.06); color:var(--fg); outline:0; }
+  .dd-list button[aria-selected=true] { color:var(--fg); background:rgba(255,106,26,.1); }
+  .dd-list button[aria-selected=true] span:first-child::before { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ember); margin:0 8px 2px 0; box-shadow:0 0 8px var(--ember); }
+  .dd-list .num { color:var(--mute); font-size:12.5px; } .dd-list button.na { opacity:.45; }
+  .dd-list .sep { height:1px; background:var(--line); margin:5px 4px; }
+  #colHint { font-size:13px; color:var(--mute); margin-top:7px; min-height:20px; }
+  #colHint b { color:var(--fg2); font-weight:600; }
+
+  /* quote */
+  #best, #lendBest { margin-top:22px; border-top:1px solid var(--line); padding-top:20px; }
+  .q-top { display:flex; justify-content:space-between; font-size:13px; color:var(--fg2); }
+  .q-main { display:flex; align-items:flex-end; gap:14px; margin-top:8px; }
+  .q-apy { font:700 56px/0.95 var(--display); letter-spacing:-.04em; }
+  .q-who { padding-bottom:6px; }
+  .q-who b { display:block; font-size:18px; font-weight:700; }
+  .q-who span { font-size:13px; color:var(--fg2); }
+  .facts { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); border-radius:13px; background:rgba(0,0,0,.25); box-shadow:inset 0 1px 2px rgba(0,0,0,.5); margin:16px 0 0; }
+  .facts div { padding:11px 13px; } .facts div:nth-child(odd) { border-right:1px solid var(--line); } .facts div:nth-child(-n+2) { border-bottom:1px solid var(--line); }
+  .facts dt { font-size:12px; color:var(--mute); }
+  .facts dd { margin:2px 0 0; font-size:15px; font-weight:600; }
+  .risk { margin-top:16px; }
+  .risk-row { display:flex; justify-content:space-between; font-size:13px; color:var(--fg2); }
+  .gauge { display:grid; grid-template-columns:repeat(28, 1fr); gap:3px; height:16px; margin-top:12px; }
+  .gauge i { border-radius:2px; background:var(--c); opacity:.11; transition:opacity .25s, box-shadow .25s; }
+  .gauge i.on { opacity:1; box-shadow:0 0 10px -1px var(--c); }
+  .gauge i.mark { box-shadow:inset 0 0 0 1px rgba(255,255,255,.35); }
+  .gauge i.mark.on { box-shadow:0 0 10px -1px var(--c), inset 0 0 0 1px rgba(255,255,255,.5); }
+  .gauge-scale { position:relative; height:16px; margin-top:6px; font-size:11px; color:var(--mute); }
+  .gauge-scale span { position:absolute; top:0; white-space:nowrap; }
+  .gauge-scale span:nth-child(2) { left:80%; transform:translateX(-50%); } .gauge-scale span:last-child { right:0; }
+  .mini { display:inline-flex; gap:2px; vertical-align:-1px; margin-right:10px; }
+  .mini i { width:4px; height:12px; border-radius:1.5px; background:var(--c); opacity:.14; }
+  .mini i.on { opacity:1; box-shadow:0 0 6px -1px var(--c); }
+  .used { white-space:nowrap; font-size:13px; }
+  .lv-safe { color:var(--safe); } .lv-ok { color:var(--ok); } .lv-risky { color:var(--risky); } .lv-over { color:var(--over); }
+  .bg-safe { background:var(--safe); } .bg-ok { background:var(--ok); } .bg-risky { background:var(--risky); } .bg-over { background:var(--over); }
+  .note { font-size:13px; color:var(--fg2); margin:12px 0 0; }
+  .note.warn { color:var(--risky); } .note.over { color:var(--over); }
+  .cta { display:block; width:100%; margin-top:18px; border:0; border-radius:12px; padding:16px; font-size:16px; font-weight:700; color:#1a0b04; background:var(--flame); box-shadow:var(--glow); transition:transform .1s, filter .15s; }
+  .cta:hover:not(:disabled) { filter:brightness(1.08) saturate(1.1); }
+  .cta:active:not(:disabled) { transform:translateY(1px); }
+  .cta.warn { background:var(--risky); }
+  .cta:disabled { background:rgba(255,255,255,.05); color:var(--mute); box-shadow:inset 0 1px 0 rgba(255,255,255,.04); }
+  .fine { text-align:center; font-size:12px; color:var(--mute); margin:10px 0 0; }
+  .empty { padding:8px 0; color:var(--fg2); }
+  td.empty { padding:22px 16px; white-space:normal; }
+
+  /* markets table */
+  .table-wrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:12px 16px; text-align:left; white-space:nowrap; border-bottom:1px solid var(--line); }
+  th { font-size:12px; font-weight:500; color:var(--mute); background:rgba(255,255,255,.015); }
+  th[title] { cursor:help; }
+  td.r, th.r { text-align:right; }
+  tbody tr:last-child td { border-bottom:0; }
+  tbody tr { transition:background .15s; } tbody tr:hover { background:rgba(255,255,255,.025); }
+  tr.top, tr.top:hover { background:linear-gradient(90deg, rgba(255,106,26,.14), rgba(255,106,26,.035) 55%, transparent); }
+  tr.top td:first-child { box-shadow:inset 2px 0 0 var(--ember); }
+  .proto b { display:block; font-weight:600; }
+  .proto > span { display:block; font-size:12px; color:var(--mute); }
+  .best-tag { font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--ember); border:1px solid var(--ember); border-radius:4px; padding:1px 5px; margin-left:8px; vertical-align:2px; }
+  .btn-sm { padding:6px 12px; font-size:13px; border-radius:8px; }
+  tr.top .btn-sm { border:0; color:#1a0b04; background:var(--flame); box-shadow:var(--glow); }
+  #status, #lendStatus { font-size:12px; color:var(--mute); padding:12px 16px; border-top:1px solid var(--line); margin:0; }
+
+  /* loans + activity */
+  .lower { display:grid; grid-template-columns:1.4fr 1fr; gap:20px; margin-top:20px; }
+  #positions, #deposits { padding:4px 20px 12px; }
+  #positions .empty, #deposits .empty { padding:14px 0; }
+
+  .loan { display:grid; grid-template-columns:1.3fr 1fr 1fr auto; gap:16px; align-items:center; padding:14px 0; border-bottom:1px solid var(--line); }
+  .loan:last-child { border-bottom:0; }
+  .loan small { display:block; font-size:12px; color:var(--mute); }
+  .loan b { font-weight:600; }
+  #log { list-style:none; margin:0; padding:8px 20px 14px; font-size:13px; max-height:300px; overflow:auto; }
+  #log li { display:grid; grid-template-columns:auto 1fr; gap:12px; padding:5px 0; color:var(--fg2); }
+  #log li span { overflow-wrap:anywhere; }
+  #log time { color:var(--mute); font-family:var(--mono); font-size:12px; }
+  #log .ok { color:var(--safe); } #log .bad { color:var(--over); } #log .warn { color:var(--risky); }
+
+  /* explainer */
+  .explain { display:grid; grid-template-columns:repeat(3,1fr); gap:32px; padding:44px 0 80px; color:var(--fg2); font-size:14px; }
+  .explain h3 { color:var(--fg); font-size:15px; margin:0 0 6px; font-weight:600; }
+  .explain p { margin:0; }
+
+  /* transaction progress */
+  #step { position:fixed; left:50%; bottom:20px; transform:translate(-50%,24px); opacity:0; pointer-events:none; transition:.25s;
+    background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #140e0a; border:1px solid rgba(255,120,40,.45); box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 20px 50px -12px rgba(0,0,0,.9), 0 0 30px -10px rgba(255,90,20,.5); border-radius:14px; backdrop-filter:blur(12px); padding:12px 16px; display:flex; gap:12px; align-items:center;
+    font-size:14px; max-width:min(560px, calc(100% - 32px)); }
+  #step.show { opacity:1; transform:translate(-50%,0); }
+  #step.bad { border-color:var(--over); box-shadow:none; } #step.ok { border-color:var(--safe); box-shadow:none; }
+  #step span { overflow-wrap:anywhere; min-width:0; }
+  .spin { width:14px; height:14px; border:2px solid var(--line2); border-top-color:var(--ember); border-radius:50%; animation:spin .8s linear infinite; flex:none; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  @media (max-width:1180px) {
+    .grid { grid-template-columns:1fr; } .ticket { position:static; }
+    .hero { grid-template-columns:1fr; gap:24px; }
+    .lower { grid-template-columns:1fr; }
+  }
+  @media (max-width:760px) {
+    .wrap { padding:0 16px; } .topbar { padding:0 16px; } #walletChain { display:none; }
+    .hero { padding:22px 0 20px; } .hero p { font-size:15px; }
+    .stats dd { font-size:20px; } .stats div { padding:12px; }
+    th, td { padding:11px 10px; }
+    .loan { grid-template-columns:1fr 1fr; } .loan button { grid-column:1 / -1; }
+    .explain { grid-template-columns:1fr; gap:20px; }
+    .q-apy { font-size:46px; }
+  }
+  /* phones: the sidebar becomes a drawer */
+  @media (max-width:900px) {
+    .side { transform:translateX(-100%); transition:transform .25s ease; box-shadow:none; }
+    body.nav-open .side { transform:none; box-shadow:24px 0 60px rgba(0,0,0,.7); }
+    body.nav-open .scrim { display:block; position:fixed; inset:0; z-index:35; background:rgba(0,0,0,.55); }
+    .main { margin-left:0; } .burger { display:inline-flex; }
+  }
+
+  /* leverage */
+  .lev-grid { display:grid; grid-template-columns:1fr 420px; gap:20px; align-items:start; }
+  .lev-grid > * { min-width:0; }
+  .lev-badge { font:700 14px var(--mono); padding:4px 10px; border-radius:8px; color:#1a0b04; background:var(--flame); box-shadow:var(--glow); }
+  .ov { display:grid; grid-template-columns:1.15fr 1fr; }
+  .ov-l { padding:22px; border-right:1px solid var(--line); }
+  .ov-ratio { display:flex; align-items:baseline; gap:10px; font-size:13px; color:var(--fg2); }
+  .ov-ratio b { font:700 44px/1 var(--display); letter-spacing:-.035em; margin-left:auto; }
+  .to { color:var(--ember); font-family:var(--mono); font-size:13px; white-space:nowrap; }
+  .ov-bar { margin-top:24px; }
+  .ov-bar .hd { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; color:var(--fg2); }
+  .ov-bar .hd b { font-size:24px; color:var(--fg); font-weight:600; }
+  .bar { position:relative; height:8px; border-radius:6px; background:rgba(255,255,255,.05); margin-top:10px; box-shadow:inset 0 1px 2px rgba(0,0,0,.6); }
+  .bar i { display:block; height:100%; border-radius:6px; background:linear-gradient(90deg,#f1d9b5,#ffc045); transition:width .35s; }
+  .bar.debt i { background:var(--flame); box-shadow:0 0 12px -2px rgba(255,90,20,.7); }
+  .bar u { position:absolute; top:-3px; bottom:-3px; width:2px; border-radius:1px; background:var(--fg); opacity:.55; transition:left .35s; }
+  .ov-bar small { display:block; margin-top:8px; font-size:12px; color:var(--mute); }
+  .ov-facts { margin:0; padding:6px 22px; }
+  .ov-facts div { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:11px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .ov-facts div:last-child { border-bottom:0; }
+  .ov-facts dt { color:var(--fg2); } .ov-facts dd { margin:0; font-family:var(--mono); text-align:right; }
+  .ov-note { margin:0; padding:12px 22px; border-top:1px solid var(--line); font-size:13px; color:var(--fg2); }
+  .lev-mkt { width:100%; display:flex; justify-content:space-between; align-items:center; gap:10px; text-align:left; background:rgba(0,0,0,.38); border:1px solid var(--line); border-radius:13px; padding:11px 14px; box-shadow:inset 0 1px 3px rgba(0,0,0,.6); }
+  .lev-mkt:hover { border-color:var(--line2); }
+  .lev-mkt b { display:block; font-weight:600; } .lev-mkt small { font-size:12px; color:var(--mute); } .lev-mkt .num { font-size:12px; color:var(--fg2); text-align:right; }
+  .lev-L { font:700 30px/1 var(--display); letter-spacing:-.03em; color:var(--fg); }
+  .lev-range { -webkit-appearance:none; appearance:none; width:100%; height:26px; margin:8px 0 0; background:none; --p:50%; }
+  .lev-range::-webkit-slider-runnable-track { height:6px; border-radius:6px; background:linear-gradient(90deg, transparent var(--p), rgba(10,7,5,.82) var(--p)), linear-gradient(90deg,#f1d9b5,#ffc045 55%,#ff7a1a 80%,#ff3b2f); box-shadow:inset 0 1px 2px rgba(0,0,0,.6); }
+  .lev-range::-moz-range-track { height:6px; border-radius:6px; background:linear-gradient(90deg, transparent var(--p), rgba(10,7,5,.82) var(--p)), linear-gradient(90deg,#f1d9b5,#ffc045 55%,#ff7a1a 80%,#ff3b2f); }
+  .lev-range::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; margin-top:-7px; border-radius:50%; background:#fff; border:3px solid var(--ember); box-shadow:0 0 0 5px rgba(255,106,26,.16), 0 2px 8px rgba(0,0,0,.6); }
+  .lev-range::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--ember); box-shadow:0 0 0 5px rgba(255,106,26,.16); }
+  .chips { display:flex; gap:6px; margin-top:8px; }
+  .chips button { flex:1; border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:8px; padding:6px 0; font:500 12px var(--mono); color:var(--fg2); }
+  .chips button:hover:not(:disabled) { color:var(--fg); border-color:var(--line2); } .chips button.on { border-color:var(--ember); color:var(--fg); background:rgba(255,106,26,.08); }
+  .route { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:18px; font-size:12.5px; color:var(--fg2); }
+  .route b { color:var(--fg); font-weight:600; } .route i { font-style:normal; color:var(--mute); }
+  .route .x { margin-left:auto; font-family:var(--mono); color:var(--ember); }
+  #levMarketsP { margin-top:20px; }
+  tr.sel, tr.sel:hover { background:linear-gradient(90deg, rgba(255,106,26,.14), rgba(255,106,26,.035) 55%, transparent); }
+  tr.sel td:first-child { box-shadow:inset 2px 0 0 var(--ember); }
+  .pos { color:var(--safe); } .neg { color:var(--risky); }
+  @media (max-width:1180px) { .lev-grid { grid-template-columns:1fr; } .ov { grid-template-columns:1fr; } .ov-l { border-right:0; border-bottom:1px solid var(--line); } }
+
+  /* home */
+  .home { display:grid; grid-template-columns:1fr 340px; gap:20px; align-items:start; padding-top:8px; }
+
+  /* money map: amount → best move → strategies → live markets */
+  .mapwrap { container-type:inline-size; position:relative; margin:22px 0 20px; border:1px solid var(--line); border-radius:22px; overflow:hidden;
+    background:radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.2px) 0 0/22px 22px, radial-gradient(700px 320px at 30% 0%, rgba(255,106,26,.09), transparent 70%), #0a0705;
+    box-shadow:var(--lift); }
+  .map-head { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:26px 28px 0; }
+  .map-head h1 { font-size:clamp(26px, 2.6vw, 36px); }
+  .map-head p { margin:8px 0 0; color:var(--fg2); font-size:14.5px; max-width:620px; }
+  .live { display:inline-flex; align-items:center; gap:8px; font:500 12px var(--mono); color:var(--fg2); border:1px solid var(--line2); border-radius:999px; padding:5px 11px; white-space:nowrap; }
+  .live i { width:7px; height:7px; border-radius:50%; background:var(--ember); box-shadow:0 0 0 0 rgba(255,106,26,.6); animation:pulse 2s infinite; }
+  @keyframes pulse { 70% { box-shadow:0 0 0 8px rgba(255,106,26,0); } 100% { box-shadow:0 0 0 0 rgba(255,106,26,0); } }
+  /* capped + centred so wide screens don't stretch it; the hub→strategy gap is wider so curves stay gentle */
+  .map { position:relative; display:grid; grid-template-columns:224px 214px 1fr; align-items:center; column-gap:40px; padding:34px 28px 40px; max-width:1240px; margin:0 auto; }
+  .m-groups { padding-left:44px; }
+  .map > *, .m-groups > * { min-width:0; }
+  .map-lines { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+  .map-lines path { fill:none; stroke:rgba(255,255,255,.14); stroke-width:1.3; stroke-dasharray:3 6; transition:stroke .2s, opacity .2s; }
+  .map-lines path.on { stroke:url(#mGrad); stroke-width:1.8; stroke-dasharray:5 7; animation:flow linear infinite; }
+  .map-lines path.dim { opacity:.35; }
+  .map-lines path.hot { stroke:#ffc045; stroke-width:2.4; opacity:1; filter:drop-shadow(0 0 6px rgba(255,140,40,.8)); }
+  .map-lines text { font:600 10.5px var(--mono); fill:var(--fg2); paint-order:stroke; stroke:#0a0705; stroke-width:4px; }
+  .map-lines text.dim { opacity:.35; }
+  @keyframes flow { to { stroke-dashoffset:-24; } }
+  @media (prefers-reduced-motion:reduce) { .map-lines path.on, .live i { animation:none; } }
+  .mn { position:relative; z-index:1; border:1px solid var(--line2); background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #0f0b09; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 18px 40px -18px rgba(0,0,0,.9); }
+  .mk { font:600 10.5px var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--mute); }
+  .msub { font-size:12.5px; color:var(--fg2); }
+  .m-in { display:flex; flex-direction:column; gap:10px; padding:16px 18px; border-radius:22px; border-color:rgba(255,120,40,.45); box-shadow:0 0 0 4px rgba(255,106,26,.06), 0 20px 50px -20px rgba(255,90,20,.4); }
+  .m-amt { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+  .m-amt input { width:100%; min-width:0; border:0; background:none; outline:0; font:600 30px var(--mono); padding:0; }
+  .m-amt input::-webkit-outer-spin-button, .m-amt input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+  .m-amt .seg button { padding:6px 9px; font-size:12px; }
+  .m-hub { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:18px 20px; border-radius:26px; border-color:rgba(255,160,60,.35);
+    background:radial-gradient(120% 120% at 0% 0%, rgba(255,120,40,.18), transparent 60%), linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #120c09; }
+  .m-hub b { font:700 34px/1 var(--display); letter-spacing:-.035em; }
+  .m-hub .msub b { font:inherit; color:var(--fg); }
+  .m-groups { display:flex; flex-direction:column; gap:16px; }
+  .m-group { display:grid; grid-template-columns:262px minmax(180px, 300px); align-items:center; gap:46px; }
+  .m-st { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:10px 14px 10px 10px; border-radius:999px; transition:border-color .2s, transform .15s, opacity .2s; }
+  .m-st:hover { border-color:rgba(255,120,40,.6); transform:translateX(2px); }
+  .m-st .ic { flex:none; display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:rgba(255,106,26,.12); color:var(--ember); }
+  .m-st .ic svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .m-st span { flex:1; min-width:0; } .m-st span b { display:block; font-weight:600; font-size:14.5px; white-space:nowrap; }
+  .m-st span small { display:block; font-size:11.5px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .m-st > strong { font:600 17px var(--mono); }
+  .m-st.off { opacity:.45; } .m-st.off .ic { background:rgba(255,255,255,.05); color:var(--mute); }
+  .m-st.soon { opacity:.35; cursor:default; }
+  .leaves { display:flex; flex-direction:column; gap:7px; }
+  .leaf { display:flex; align-items:center; gap:9px; width:100%; text-align:left; padding:6px 12px 6px 6px; border-radius:999px; font-size:12.5px; color:var(--fg2); transition:border-color .15s, color .15s, opacity .2s; }
+  .leaf:hover, .leaf:focus-visible { color:var(--fg); border-color:rgba(255,170,70,.7); }
+  .leaf .pb { flex:none; display:grid; place-items:center; width:22px; height:22px; border-radius:50%; font:700 10px var(--display); color:#fff; background:var(--pc, #555); }
+  .leaf span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .leaf b { font:600 12.5px var(--mono); color:var(--fg); }
+  .leaf.off { opacity:.4; }
+  .leaves .none { font-size:12px; color:var(--mute); padding-left:6px; }
+  /* narrow: a vertical flow, no lines */
+  @container (max-width:1110px) {
+    .map { grid-template-columns:1fr 1fr; max-width:none; gap:14px; padding:22px 16px 26px; } .map-lines { display:none; }
+    .m-groups { grid-column:1 / -1; margin-top:6px; padding-left:0; } .m-hub { align-self:stretch; justify-content:center; } .m-in { align-self:stretch; }
+    .m-group { grid-template-columns:1fr; gap:8px; padding-left:14px; border-left:1px dashed rgba(255,140,60,.35); }
+    .leaves { flex-direction:row; overflow-x:auto; padding-bottom:4px; } .leaf { flex:none; width:auto; }
+    .map-head { padding:20px 16px 0; } .live { display:none; }
+  }
+  .home > * { min-width:0; } .home-main { display:grid; gap:20px; min-width:0; }
+  .hbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .chip { display:inline-flex; align-items:center; gap:8px; border:1px solid var(--line2); border-radius:10px; padding:8px 12px; font-size:13.5px; font-weight:600; background:rgba(255,255,255,.03); }
+  .chip i { width:8px; height:8px; border-radius:50%; background:var(--mute); } .chip.on i { background:var(--ember); box-shadow:0 0 8px var(--ember); }
+  .sel { appearance:none; -webkit-appearance:none; border:1px solid var(--line2); border-radius:10px; padding:8px 32px 8px 12px; font-size:13.5px; font-weight:600; color:var(--fg);
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%237f6e60' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center, rgba(255,255,255,.03); }
+  .sel option { background:#120e0b; }
+  .pf { padding:20px 22px 22px; }
+  .pf-net { font:700 46px/1 var(--display); letter-spacing:-.035em; margin-top:6px; }
+  .pf-split { display:flex; flex-wrap:wrap; gap:8px 28px; margin-top:18px; font-size:12.5px; color:var(--fg2); }
+  .pf-split b { display:block; font:600 16px var(--mono); margin-top:2px; }
+  .pf-split .w b { color:var(--safe); } .pf-split .s b { color:var(--ok); } .pf-split .d b { color:var(--risky); }
+  .stack { display:flex; gap:3px; height:8px; margin-top:16px; border-radius:6px; overflow:hidden; background:rgba(255,255,255,.05); }
+  .stack i { display:block; height:100%; transition:width .35s; } .stack .w { background:var(--safe); } .stack .s { background:var(--ok); } .stack .d { background:var(--flame); }
+  .tabs { display:flex; gap:2px; padding:3px; border-radius:10px; background:rgba(255,255,255,.04); border:1px solid var(--line); }
+  .tabs button { border:0; background:none; border-radius:7px; padding:6px 12px; font-size:13px; font-weight:600; color:var(--mute); }
+  .tabs button.on { color:var(--fg); background:rgba(255,255,255,.09); box-shadow:inset 0 1px 0 rgba(255,255,255,.08); }
+  .tabs button em { font-style:normal; color:var(--mute); margin-left:5px; font-weight:500; }
+  .type { font-size:11px; font-weight:700; letter-spacing:.05em; border-radius:5px; padding:2px 6px; border:1px solid var(--line2); color:var(--fg2); }
+  .type.loan { color:var(--ok); border-color:rgba(255,192,69,.4); } .type.lev { color:var(--ember); border-color:rgba(255,106,26,.5); } .type.dep { color:var(--safe); border-color:rgba(241,217,181,.35); }
+  .acts { display:inline-flex; gap:6px; }
+  .opps { display:grid; grid-template-columns:repeat(2, 1fr); gap:12px; padding:16px; }
+  .opp { display:flex; flex-direction:column; gap:6px; text-align:left; border:1px solid var(--line); border-radius:14px; padding:16px; background:rgba(0,0,0,.22); color:inherit; text-decoration:none; transition:border-color .15s, background .15s; }
+  a.opp:hover { border-color:rgba(255,120,40,.5); background:rgba(255,106,26,.05); }
+  .opp small { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); }
+  .opp b { font-size:17px; font-weight:600; letter-spacing:-.01em; } .opp b .fire { font-weight:700; }
+  .opp span { font-size:13px; color:var(--fg2); } .opp em { margin-top:auto; padding-top:8px; font-style:normal; font-size:13px; font-weight:600; color:var(--ember); }
+  .opp.soon { opacity:.5; }
+  .toks { list-style:none; margin:0; padding:6px 18px 12px; }
+  .toks li { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .toks li:last-child { border-bottom:0; } .toks small { display:block; font-size:12px; color:var(--mute); } .toks .num { text-align:right; }
+  .hnote { margin:0; padding:10px 18px; border-top:1px solid var(--line); font-size:12px; color:var(--mute); }
+  @media (max-width:1180px) { .home { grid-template-columns:1fr; } }
+  @container (max-width:600px) { .pf-net { font-size:36px; } .map { grid-template-columns:1fr; } }
+
+  /* perps: Hyperliquid-style trading screen */
+  .side-nav a em.new { margin-left:auto; font-style:normal; font-size:8.5px; font-weight:700; letter-spacing:.05em; color:var(--ember); border:1px solid rgba(255,106,26,.45); border-radius:5px; padding:1px 4px; }
+  .perps { --buy:#2ebd85; --sell:#f0616d; display:grid; gap:12px; padding-top:16px; }
+  .perps .up { color:var(--buy); } .perps .dn { color:var(--sell); }
+  body[data-view=perps] .wrap { max-width:none; }
+  @media (min-width:901px) { /* icon rail while trading, so the chart gets the room */
+    body[data-view=perps] { --side:68px; }
+    body[data-view=perps] .side { padding:18px 10px; }
+    body[data-view=perps] .side .logo { font-size:0; justify-content:center; padding:4px 0 14px; } body[data-view=perps] .side .logo b { font-size:24px; }
+    body[data-view=perps] .side-nav a, body[data-view=perps] .side-nav .soon { font-size:0; justify-content:center; padding:11px 0; gap:0; }
+    body[data-view=perps] .side-nav svg { width:20px; height:20px; }
+    body[data-view=perps] .side-nav em, body[data-view=perps] .side-foot { display:none; }
+    body[data-view=perps] .side-nav .grp { font-size:0; padding:0; margin:10px 8px; border-top:1px solid var(--line); }
+  }
+  .pp-bar { display:flex; align-items:center; gap:24px; padding:10px 14px; flex-wrap:wrap; }
+  .pp-pick { width:auto; min-width:190px; flex:none; } .pp-pick .dd-btn { gap:8px; } .pp-pick .av { width:22px; height:22px; flex:none; }
+  .pp-pv { display:grid; gap:3px; } .vtag { font:600 10px var(--mono); letter-spacing:.04em; color:var(--fg2); border:1px solid var(--line2); border-radius:5px; padding:2px 6px; white-space:nowrap; }
+  .vtag.pool { color:#f5b26b; border-color:rgba(245,178,107,.35); } .vtag.book { color:#7fc8ff; border-color:rgba(127,200,255,.3); } .vtag.sm { font-size:9.5px; padding:1px 5px; margin-left:4px; }
+  .pp-venues { flex-basis:100%; display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12.5px; border-top:1px solid var(--line); padding-top:9px; }
+  .vchip { border:1px solid var(--line2); background:rgba(0,0,0,.25); color:var(--fg2); border-radius:8px; padding:5px 9px; font-size:12.5px; white-space:nowrap; }
+  .vchip:hover { color:var(--fg); border-color:rgba(255,255,255,.2); } .vchip.on { color:var(--fg); border-color:var(--ember); background:rgba(255,106,26,.1); } .vchip.ext { opacity:.75; border-style:dashed; }
+  .vchip b { font:500 11.5px var(--mono); margin-left:3px; } .rec-why { margin-left:auto; font-size:12px; }
+  .pp-bar { position:relative; z-index:30; overflow:visible; }
+  .pp-pk { position:absolute; z-index:40; left:0; right:0; top:calc(100% + 8px); margin:0 auto; max-width:1180px; padding:14px; display:flex; flex-direction:column; gap:10px; max-height:min(760px, calc(100vh - 120px)); box-shadow:0 30px 80px rgba(0,0,0,.6); }
+  .pk-top { display:flex; gap:8px; } .pk-top .pp-search { margin:0; font-size:15px; padding:11px 12px; }
+  .pk-bar { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; } .pk-ven { overflow-x:auto; max-width:100%; } .pk-ven button, .pk-subs button, #ppPkTabs button { white-space:nowrap; }
+  .pk-subs { align-self:flex-start; }
+  .pk-head, .pk-row { display:grid; grid-template-columns:28px minmax(170px,2.2fr) 1fr 1fr 1fr 1fr 1.15fr 1.15fr; align-items:center; gap:10px; padding:0 10px; }
+  .pk-head { font-size:12px; color:var(--mute); background:rgba(255,255,255,.03); border-radius:9px; padding-top:6px; padding-bottom:6px; }
+  .pk-head button { border:0; background:none; color:inherit; font:inherit; text-align:right; padding:0; } .pk-head button.on { color:var(--ember); } .pk-head .l, .pk-row .l { text-align:left; }
+  .pk-rows { overflow:auto; min-height:120px; } .pk-row { min-height:46px; border-radius:9px; cursor:pointer; font-size:13.5px; }
+  .pk-row > span { text-align:right; min-width:0; } .pk-row:hover, .pk-row.kb { background:rgba(255,255,255,.05); } .pk-row.cur { box-shadow:inset 2px 0 var(--ember); }
+  .pk-row .asset { display:flex; align-items:center; gap:7px; overflow:hidden; } .pk-row .asset .av { width:24px; height:24px; flex:none; }
+  .pk-row .tg { font:600 10px var(--mono); color:var(--fg2); background:rgba(255,255,255,.06); border-radius:5px; padding:2px 5px; } .pk-row .tg.tf { color:var(--buy); background:rgba(46,189,133,.12); }
+  .pk-row .pk-n { font-size:11px; color:var(--mute); white-space:nowrap; } .pk-row .ven { font-size:12.5px; color:var(--fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .star { border:0; background:none; color:rgba(255,255,255,.22); font-size:15px; padding:0; } .star.on { color:#f5c451; }
+  .pk-foot { display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--fg2); align-items:center; } .pk-foot kbd { font:600 11px var(--mono); border:1px solid var(--line2); border-radius:5px; padding:1px 6px; margin-right:4px; }
+  .pp-poolp { grid-area:book; display:none; } .perps[data-kind=pool] .pp-poolp { display:block; } .perps[data-kind=pool] .pp-book { display:none; }
+  #ppPool { padding:12px 14px; font-size:13px; } #ppPool h4 { margin:16px 0 6px; font-size:12px; color:var(--mute); font-weight:600; } #ppPool .kv { display:flex; justify-content:space-between; gap:10px; padding:4px 0; }
+  .pool-skew .lbl { display:flex; justify-content:space-between; font:600 12.5px var(--mono); } .pool-skew .bar { height:8px; border-radius:6px; background:var(--sell); overflow:hidden; margin:6px 0; } .pool-skew .bar i { display:block; height:100%; background:var(--buy); }
+  .pool-skew p { margin:0; font-size:12px; }
+  .ticket-ext { display:none; padding:16px; font-size:13.5px; } .perps[data-ext="1"] .ticket-ext { display:block; } .perps[data-ext="1"] .ticket-body { display:none; }
+  .ticket-ext .cta { display:block; text-align:center; text-decoration:none; margin-top:12px; }
+  .pp-note { font-size:11.5px; margin-left:auto; }
+  @media (max-width:1100px) { .pk-head .hide-md, .pk-row .hide-md { display:none; } .pk-head, .pk-row { grid-template-columns:28px minmax(150px,2fr) 1fr 1fr 1fr 1.1fr 1.1fr; } }
+  @media (max-width:900px) { .pk-head .hide-sm, .pk-row .hide-sm { display:none; } .pk-head, .pk-row { grid-template-columns:24px minmax(0,1.6fr) 1fr 1fr; } .pp-pk { position:fixed; inset:10px; max-height:none; z-index:60; } .rec-why { margin-left:0; } }
+  .pp-pk .tabs { overflow-x:auto; max-width:100%; scrollbar-width:none; } .pp-pk .tabs button { flex:none; } .pp-pick .dd-btn { padding:10px 12px; } .pp-pick .dd-btn b { font-size:17px; }
+  .pp-max { font:600 11px var(--mono); color:var(--buy); background:rgba(46,189,133,.12); border-radius:5px; padding:2px 6px; }
+  .pp-list { width:360px; padding:8px; } .pp-search { width:100%; border:1px solid var(--line2); background:rgba(0,0,0,.4); border-radius:9px; padding:8px 10px; outline:0; margin-bottom:6px; }
+  #ppItems { max-height:360px; overflow:auto; } #ppItems button { display:grid; grid-template-columns:1fr auto 70px; gap:12px; }
+  .pp-price { font:600 26px var(--mono); letter-spacing:-.02em; min-width:120px; }
+  .pp-stats { display:flex; gap:26px; margin:0; flex-wrap:wrap; }
+  .pp-stats dt { font-size:11.5px; color:var(--mute); } .pp-stats dd { margin:2px 0 0; font:500 13.5px var(--mono); }
+  .pp-chips { margin-left:auto; display:flex; gap:8px; }
+  .chip-btn { border:1px solid var(--line2); background:rgba(255,255,255,.04); border-radius:9px; padding:7px 14px; font:600 13px var(--mono); }
+  .pp-grid { display:grid; grid-template-columns:minmax(0,1fr) 300px 340px; grid-template-areas:"chart book ticket" "pos pos ticket"; gap:12px; align-items:start; }
+  .pp-grid > * { min-width:0; }
+  .pp-chart { grid-area:chart; } .pp-book { grid-area:book; } .pp-ticket { grid-area:ticket; position:sticky; top:76px; } .pp-pos { grid-area:pos; }
+  .pp-ch-h { display:flex; align-items:center; gap:14px; padding:8px 10px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .pp-ch-h .tabs button { padding:5px 9px; font-size:12px; }
+  .pp-ohlc { font-size:11.5px; color:var(--fg2); } .pp-ohlc b { font-weight:500; }
+  .tv { height:500px; }
+  .pp-book { height:551px; display:flex; flex-direction:column; }
+  .pp-bh { padding:8px 10px; border-bottom:1px solid var(--line); }
+  .ob-head, .ob .row { display:grid; grid-template-columns:1fr 1fr 1fr; padding:0 12px; font:500 12px var(--mono); }
+  .ob-head { padding-top:8px; padding-bottom:6px; color:var(--mute); font-family:var(--display); font-size:11.5px; } .ob-head span:not(:first-child), .ob .row span:not(:first-child) { text-align:right; }
+  .ob { flex:1; overflow:hidden; display:flex; flex-direction:column; }
+  .ob .row { height:20px; align-items:center; cursor:pointer; background:linear-gradient(to left, var(--bar) var(--w), transparent var(--w)); }
+  .ob .row:hover { filter:brightness(1.35); }
+  .ob .ask { --bar:rgba(240,97,109,.14); } .ob .ask span:first-child { color:var(--sell); }
+  .ob .bid { --bar:rgba(46,189,133,.14); } .ob .bid span:first-child { color:var(--buy); }
+  .ob .spread { display:flex; justify-content:space-between; padding:5px 12px; margin:3px 0; font:500 12px var(--mono); color:var(--fg2); background:rgba(255,255,255,.035); }
+  .ob .trades { overflow:auto; }
+  .pp-ticket .ticket-body { padding:14px; }
+  .pp-type { margin-bottom:12px; width:100%; } .pp-type button { flex:1; }
+  .pp-side { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; border-radius:12px; background:rgba(0,0,0,.35); border:1px solid var(--line); margin-bottom:14px; }
+  .pp-side button { border:0; background:none; border-radius:9px; padding:10px; font-weight:700; font-size:14px; color:var(--fg2); transition:background .15s, color .15s; }
+  .pp-side button.on[data-v=long] { color:#04140d; background:var(--buy); } .pp-side button.on[data-v=short] { color:#fff; background:var(--sell); }
+  .kv { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; color:var(--fg2); padding:4px 0; } .kv b { color:var(--fg); font-weight:500; }
+  .pp-ticket .field { margin-top:14px; }
+  .pp-pct { margin-top:12px; }
+  .sw { display:flex; align-items:center; gap:10px; margin-top:14px; font-size:13px; color:var(--fg2); cursor:pointer; user-select:none; }
+  .sw input { position:absolute; opacity:0; } .sw i { width:34px; height:19px; border-radius:99px; background:rgba(255,255,255,.12); position:relative; transition:background .15s; }
+  .sw i::after { content:''; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:#fff; transition:transform .15s; }
+  .sw input:checked + i { background:var(--buy); } .sw input:checked + i::after { transform:translateX(15px); } .sw input:focus-visible + i { outline:2px solid var(--ember); }
+  .cta.long { background:var(--buy); color:#04140d; box-shadow:0 10px 30px -10px rgba(46,189,133,.55); } .cta.short { background:var(--sell); color:#fff; box-shadow:0 10px 30px -10px rgba(240,97,109,.55); }
+  .kvs { margin:14px 0 0; display:grid; gap:2px; } .kvs div { display:flex; justify-content:space-between; font-size:12.5px; color:var(--fg2); padding:3px 0; } .kvs dd { margin:0; font-family:var(--mono); color:var(--fg); }
+  .pp-dep { margin-top:16px; border-top:1px solid var(--line); padding-top:14px; font-size:13px; color:var(--fg2); }
+  .pp-dep .row { display:flex; gap:8px; margin-top:8px; } .pp-dep input { flex:1; min-width:0; border:1px solid var(--line2); background:rgba(0,0,0,.38); border-radius:9px; padding:8px 10px; font:600 14px var(--mono); outline:0; }
+  .side-tag { font-size:11px; font-weight:700; letter-spacing:.04em; border-radius:5px; padding:2px 6px; }
+  .side-tag.long { color:#04140d; background:var(--buy); } .side-tag.short { color:#fff; background:var(--sell); }
+  @media (max-width:1400px) { .pp-grid { grid-template-columns:minmax(0,1fr) 340px; grid-template-areas:"chart ticket" "book ticket" "pos pos"; } .pp-book { height:auto; max-height:520px; } .ob { max-height:470px; } }
+  @media (max-width:900px) { .pp-grid { grid-template-columns:1fr; grid-template-areas:"chart" "ticket" "book" "pos"; } .pp-ticket { position:static; } .tv { height:360px; } .pp-chips { margin-left:0; } }
+  @container (max-width:700px) { .pp-stats .hide-xs { display:none; } }
+
+  /* swap & bridge */
+  .swapv { padding-top:30px; }
+  .sw-head { text-align:center; } .sw-head h1 { font-size:clamp(28px, 2.7vw, 40px); } .sw-head p { color:var(--fg2); margin:10px auto 0; font-size:15px; max-width:620px; }
+  .sw-grid { display:grid; grid-template-columns:minmax(0,480px) minmax(0,380px); justify-content:center; gap:20px; margin-top:28px; align-items:start; }
+  body[data-view=swap] .lower { grid-template-columns:1fr; max-width:880px; margin:24px auto 0; }
+  .sw-card { padding:16px; position:relative; }
+  .sw-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; } .sw-top b { font-size:16px; }
+  .sw-slip { margin:-4px 0 12px; }
+  .sw-leg { border:1px solid var(--line); background:rgba(0,0,0,.32); border-radius:16px; padding:14px 16px; box-shadow:inset 0 1px 3px rgba(0,0,0,.5); }
+  .sw-leg:focus-within { border-color:rgba(255,120,40,.5); }
+  .sw-lbl, .sw-sub { display:flex; justify-content:space-between; align-items:center; font-size:12.5px; color:var(--fg2); }
+  .sw-row { display:flex; align-items:center; gap:12px; margin:8px 0; }
+  .sw-row input, .sw-out { flex:1; min-width:0; border:0; background:none; outline:0; font:600 30px var(--mono); padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sw-row input::-webkit-outer-spin-button, .sw-row input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+  .sw-out.loading { opacity:.4; }
+  .tok { flex:none; display:flex; align-items:center; gap:8px; border:1px solid var(--line2); background:rgba(255,255,255,.05); border-radius:999px; padding:6px 12px 6px 6px; max-width:230px; }
+  .tok:hover { border-color:var(--ember); }
+  .av { position:relative; display:inline-grid; place-items:center; flex:none; border-radius:50%; overflow:hidden; background:#2a211b; color:var(--fg2); font:700 11px var(--display); }
+  .av::before { content:attr(data-l); } .av img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .tok .ti { position:relative; flex:none; width:30px; height:30px; } .tok .ti .t { width:30px; height:30px; font-size:12px; }
+  .tok .ti .c { position:absolute; right:-3px; bottom:-3px; width:15px; height:15px; border:2px solid #120d0a; font-size:7px; }
+  .tok b { display:block; font-weight:700; font-size:15px; line-height:1.1; } .tok small { display:block; font-size:11px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tok span { text-align:left; min-width:0; }
+  .sw-flip { display:grid; place-items:center; width:38px; height:38px; margin:-12px auto; position:relative; z-index:1; border-radius:12px; border:3px solid #0d0a08; background:#1c1511; color:var(--fg2); transition:transform .2s, color .15s; }
+  .sw-flip:hover { color:var(--ember); transform:rotate(180deg); }
+  .sw-card .cta { margin-top:14px; }
+  .sw-route { padding:18px; font-size:13.5px; }
+  .sw-route h3 { margin:0 0 12px; font-size:15px; font-weight:600; }
+  .sw-route .tool { display:flex; align-items:center; gap:10px; padding:12px; border:1px solid var(--line); border-radius:12px; background:rgba(0,0,0,.25); }
+  .sw-route .tool .av { width:30px; height:30px; border-radius:8px; } .sw-route .tool b { display:block; } .sw-route .tool small { color:var(--mute); }
+  .sw-route .path { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:12px 0; font-size:12.5px; color:var(--fg2); }
+  .sw-route .path span { border:1px solid var(--line2); border-radius:7px; padding:3px 8px; } .sw-route .path i { font-style:normal; color:var(--mute); }
+  .sw-route dl { margin:0; } .sw-route dl div { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--line); } .sw-route dl div:last-child { border:0; }
+  .sw-route dt { color:var(--fg2); } .sw-route dd { margin:0; font-family:var(--mono); text-align:right; }
+  .sw-track { margin-top:14px; padding:12px; border-radius:12px; border:1px solid rgba(255,120,40,.4); background:rgba(255,106,26,.06); }
+  .sw-track.done { border-color:rgba(46,189,133,.5); background:rgba(46,189,133,.07); } .sw-track.fail { border-color:var(--over); }
+  .sw-modal { position:fixed; inset:0; z-index:60; display:grid; place-items:center; background:rgba(0,0,0,.6); backdrop-filter:blur(4px); padding:16px; }
+  .sw-dlg { width:min(780px, 100%); height:min(640px, 88vh); display:flex; flex-direction:column; overflow:hidden; }
+  .sw-pickbody { display:grid; grid-template-columns:230px minmax(0, 1fr); min-height:0; flex:1; }
+  .sw-chains, .sw-toks { display:flex; flex-direction:column; min-height:0; min-width:0; padding:10px; gap:6px; }
+  .sw-grp { font-size:10.5px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--mute); padding:10px 8px 4px; }
+  .sw-chains { border-right:1px solid var(--line); }
+  #swChains, #swToks { overflow:auto; flex:1; }
+  .sw-it { width:100%; display:flex; align-items:center; gap:10px; border:0; background:none; border-radius:9px; padding:8px; text-align:left; color:var(--fg2); }
+  .sw-it:hover, .sw-it.on { background:rgba(255,255,255,.06); color:var(--fg); } .sw-it.on { box-shadow:inset 2px 0 0 var(--ember); }
+  .sw-it .av { flex:none; width:30px; height:30px; } /* logos are spans too: never stretch them */ .sw-chains .sw-it .av { border-radius:7px; width:22px; height:22px; font-size:9px; }
+  .sw-it span { flex:1; min-width:0; } .sw-it b { display:block; color:var(--fg); font-weight:600; } .sw-it small { display:block; font-size:11.5px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sw-it .num { flex:none; margin-left:auto; font-size:12px; color:var(--fg2); text-align:right; }
+  .sw-it.tk { padding:9px 10px; } .sw-it.tk span:not(.av):not(.num) { flex:1; }
+  .unv { font-style:normal; font-size:9.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--risky); border:1px solid rgba(255,122,26,.45); border-radius:4px; padding:0 4px; margin-left:4px; vertical-align:1px; }
+  @media (max-width:980px) { .sw-grid { grid-template-columns:minmax(0,520px); } }
+  @media (max-width:640px) { .sw-pickbody { grid-template-columns:1fr; grid-template-rows:auto 1fr; } .sw-chains { border-right:0; border-bottom:1px solid var(--line); max-height:180px; } }
+
+  /* options */
+  .op-top { padding:6px 0 14px; } .op-top h1 { font-size:26px; margin:0; letter-spacing:-.02em; } .op-top h1 .muted { font-size:14px; font-weight:400; margin-left:10px; letter-spacing:0; }
+  .op-wrap { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:14px; align-items:start; }
+  .op-main { min-width:0; padding-bottom:6px; } .op-ticket { position:sticky; top:76px; max-height:calc(100vh - 96px); overflow:auto; }
+  .op-step { display:flex; align-items:center; gap:10px; padding:12px 16px 0; min-width:0; }
+  .op-n { flex:none; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; font:700 11.5px var(--mono); color:#140a02; background:var(--ember); }
+  .op-lbl { flex:none; width:64px; font-size:12.5px; color:var(--mute); font-weight:600; }
+  .op-unders { flex:1; min-width:0; overflow-x:auto; scrollbar-width:thin; mask-image:linear-gradient(90deg,#000 92%,transparent); } .op-unders button { flex:none; }
+  .op-spot { flex:none; font-size:13px; white-space:nowrap; } .op-spot b { color:var(--fg); margin-left:4px; }
+  .op-days, .op-dirs { flex:1; min-width:0; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; margin:0; }
+  .op-days button, .op-dirs button { flex:none; display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:6px 12px; }
+  .op-days small, .op-dirs small { font-size:10.5px; color:var(--mute); font-weight:400; } .op-days button.on small, .op-dirs button.on small { color:var(--ember); } .op-days button:disabled { opacity:.35; }
+  .op-vsel { flex:none; max-width:170px; }
+  .op-explain { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:14px 16px 6px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,.035); font-size:13px; color:var(--fg2); }
+  .op-explain p { margin:0; flex:1 1 320px; } .op-explain b { color:var(--fg); } .op-note { font-size:12px; }
+  .op-chain { max-height:620px; overflow:auto; padding:0 10px 8px; position:relative; }
+  .och { display:grid; align-items:center; gap:6px; min-height:42px; padding:0 8px; border-radius:9px; font-size:13px; }
+  .och.one { grid-template-columns:1fr 1.15fr 1.15fr 1fr .7fr .6fr; } .och.both { grid-template-columns:1fr 1fr 1fr 1fr 1fr; }
+  .och > * { text-align:center; min-width:0; } .och > b { font:600 13.5px var(--mono); color:var(--fg); }
+  .och.head { position:sticky; top:0; z-index:2; background:var(--surface); color:var(--mute); font-size:11.5px; min-height:32px; border-bottom:1px solid var(--line); border-radius:0; }
+  .och.head > b { color:var(--mute); font:600 11.5px inherit; }
+  .och:not(.head):not(.spot):hover { background:rgba(255,255,255,.035); } .och .itm { background:rgba(255,255,255,.025); border-radius:7px; }
+  .och.spot { display:flex; align-items:center; min-height:26px; padding:0; } .och.spot::before, .och.spot::after { content:''; flex:1; height:1px; background:var(--ember); opacity:.6; }
+  .och.spot span { padding:2px 10px; border-radius:20px; border:1px solid rgba(255,106,26,.5); color:var(--ember); font:600 11.5px var(--mono); background:rgba(255,106,26,.08); }
+  .oq { width:100%; border:1px solid var(--line); background:rgba(0,0,0,.2); border-radius:8px; padding:5px 4px; font:600 13px var(--mono); color:var(--fg); line-height:1.2; cursor:pointer; }
+  .oq i { display:block; font:500 9.5px var(--mono); font-style:normal; color:var(--mute); }
+  .oq.buy { color:#ff8a92; } .oq.sell { color:#4fd6a0; } .oq.est { color:var(--fg2); font-weight:500; border-style:dashed; } .oq.none { border:0; background:none; color:var(--mute); }
+  .oq:hover { border-color:rgba(255,255,255,.25); background:rgba(255,255,255,.05); } .oq.on { border-color:var(--ember); background:rgba(255,106,26,.12); }
+  .op-warn { margin:4px 0 10px; padding:8px 10px; border-radius:9px; background:rgba(255,170,60,.08); border:1px solid rgba(255,170,60,.3); font-size:12.5px; color:var(--fg2); }
+  .op-how { margin:0 0 8px; font-size:15px; } .op-steps { margin:0; padding-left:20px; font-size:13px; color:var(--fg2); display:grid; gap:8px; } .op-steps b { color:var(--fg); }
+  .op-title { display:flex; justify-content:space-between; align-items:center; font-size:15px; }
+  .op-quotes { display:flex; flex-direction:column-reverse; gap:4px; margin-bottom:10px; }
+  .oqv { display:grid; grid-template-columns:1.3fr 1fr 1fr .6fr; gap:6px; align-items:center; border:1px solid var(--line); background:rgba(0,0,0,.2); border-radius:9px; padding:8px 10px; font-size:12.5px; color:var(--fg2); text-align:right; }
+  .oqv > span:first-child { text-align:left; } .oqv small { color:var(--mute); font-size:10.5px; } .oqv.on { border-color:var(--ember); background:rgba(255,106,26,.08); color:var(--fg); }
+  .oqv.ext { border-style:dashed; } .oqv.none { opacity:.5; border-style:dashed; margin-bottom:4px; }
+  .op-n2 { background:rgba(255,255,255,.12); color:var(--fg); } .op-vens button:disabled { opacity:.4; } .oqv.head { border:0; background:none; padding:0 10px; font-size:11px; color:var(--mute); }
+  .op-accts { margin-top:18px; border-top:1px solid var(--line); padding-top:12px; font-size:13px; }
+  .op-accts summary { cursor:pointer; font-weight:600; color:var(--fg); padding:2px 0 6px; }
+  .ovs { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 0; } .ovs > span:last-child { display:flex; gap:6px; }
+  .op-accts .row { display:flex; gap:8px; margin-top:8px; } .op-accts input { flex:1; min-width:0; border:1px solid var(--line2); background:rgba(0,0,0,.38); border-radius:9px; padding:8px 10px; font:600 14px var(--mono); outline:0; }
+  .op-links { display:flex; gap:8px; flex-wrap:wrap; } .op-links a { text-decoration:none; } #opPosP { margin-top:14px; }
+  @media (max-width:1100px) { .op-wrap { grid-template-columns:1fr; } .op-ticket { position:static; max-height:none; } }
+  @media (max-width:640px) { .op-step { flex-wrap:wrap; } .op-lbl { width:auto; } .op-unders, .op-days, .op-dirs { flex-basis:100%; } .op-vsel { max-width:none; flex:1; }
+    .och.one { grid-template-columns:1fr 1.2fr 1.2fr 1fr; } .op-chain { padding:0 4px 8px; } .op-top h1 .muted { display:block; margin:4px 0 0; } }
+
+  /* fixed rate */
+  #fxPosP { margin-top:20px; }
+  .fx-mats { flex-wrap:wrap; } .fx-mats button { flex:1 1 calc(33% - 6px); display:flex; flex-direction:column; gap:1px; padding:7px 4px; }
+  .fx-mats button small { font-size:11px; color:var(--mute); } .fx-mats button.on small { color:var(--ember); } .fx-mats button:disabled { opacity:.35; }
+  .fx-colsel { flex:none; max-width:120px; margin-left:8px; }
+  #fxGauge { margin-top:10px; }
+  .fxp { display:grid; grid-template-columns:1.5fr 1fr 1fr 1fr auto; gap:14px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  .fxp:last-child { border-bottom:0; } .fxp small { display:block; font-size:12px; color:var(--mute); }
+  @media (max-width:760px) { .fxp { grid-template-columns:1fr 1fr; } .fxp .acts { grid-column:1 / -1; } }
+
+  /* PT loop */
+  #ptWalletP, #ptMarketsP { margin-top:20px; }
+  .mat { font-size:10.5px; font-weight:700; letter-spacing:.05em; border-radius:5px; padding:1px 6px; border:1px solid var(--line2); color:var(--fg2); white-space:nowrap; }
+  .mat.soon { color:var(--risky); border-color:rgba(255,122,26,.5); } .mat.done { color:#04140d; background:var(--safe); border-color:var(--safe); }
+  .ptw { display:grid; grid-template-columns:1.4fr 1fr 1fr auto; gap:16px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+  .ptw:last-child { border-bottom:0; } .ptw small { display:block; font-size:12px; color:var(--mute); }
+  .ov-warn { margin:0; padding:12px 22px; border-top:1px solid var(--line); font-size:13px; color:var(--risky); }
+  @media (max-width:760px) { .ptw { grid-template-columns:1fr 1fr; } }
+
+  .show-sm { display:none; }
+  @container (max-width:940px) { .hide-md { display:none; } }
+  @container (max-width:600px) { .hide-sm { display:none; } .show-sm { display:inline; } td.proto { white-space:normal; overflow-wrap:anywhere; } }
+</style>
+</head>
+<body>
+<aside class="side" id="side" aria-label="Sections">
+  <a class="logo" href="#home" style="color:inherit;text-decoration:none"><b class="fire">V</b>ess</a>
+  <nav class="side-nav">
+    <a href="#home" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 01-1 1h-4v-6h-6v6H5a1 1 0 01-1-1z"/></svg>Home</a>
+    <div class="grp">Credit</div>
+    <a href="#borrow" data-view="borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4"/><path d="M5 19h14"/></svg>Borrow</a>
+    <a href="#lend" data-view="lend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V8m0 0l-4 4m4-4l4 4"/><path d="M5 5h14"/></svg>Lend</a>
+    <a href="#fixed" data-view="fixed"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M9 15l2 2 4-4"/></svg>Fixed Rate<em class="new">MIDNIGHT</em></a>
+    <a href="#pt" data-view="pt"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M9.5 3h5"/></svg>PT Loop<em class="new">PENDLE</em></a>
+    <a href="#leverage" data-view="lev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 4 7-8"/><path d="M15 8h5v5"/></svg>Leverage</a>
+    <div class="grp">Trade</div>
+    <a href="#perps" data-view="perps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>Perps<em class="new">6 VENUES</em></a>
+    <a href="#options" data-view="options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16"/><path d="M6 14l4-6 4 4 4-6"/><circle cx="18" cy="6" r="1.5"/></svg>Options<em class="new">5 VENUES</em></a>
+    <a href="#swap" data-view="swap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11m0 0l-3.5-3.5M18 7l-3.5 3.5"/><path d="M17 17H6m0 0l3.5 3.5M6 17l3.5-3.5"/></svg>Swap &amp; Bridge</a>
+    <div class="grp">Coming soon</div>
+    <span class="soon" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-8"/><path d="M12 13c0-4 3-7 7-7 0 4-3 7-7 7zm0 0c0-3-2-5-6-5 0 3 2 5 6 5z"/></svg>Yields<em>SOON</em></span>
+  </nav>
+  <div class="side-foot"><span>ETH</span><b class="num" id="ethPrice">—</b></div>
+</aside>
+<div class="scrim" id="scrim"></div>
+<div class="main">
+  <header class="topbar">
+    <button class="burger" id="burger" aria-label="Open menu"><svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true"><path d="M1 1h16M1 7h16M1 13h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+    <h2 id="pageTitle">Borrow</h2>
+    <div class="top-right">
+      <span id="walletChain" hidden></span>
+      <button id="connect" class="btn">Connect wallet</button>
+    </div>
+  </header>
+<div class="wrap">
+  <section class="mapwrap" data-on="home">
+    <div class="map-head">
+      <div><h1>Where should your money <span class="fire">go?</span></h1>
+        <p>Type an amount. Vess routes it to the best live rate across Aave, Morpho, Spark and Fluid on every network. Click any branch to act on it.</p></div>
+      <span class="live" id="mLive"><i></i>Live</span>
+    </div>
+    <div class="map" id="map">
+      <svg class="map-lines" id="mapLines" aria-hidden="true"></svg>
+      <div class="mn m-in" id="mIn">
+        <span class="mk">You have</span>
+        <div class="m-amt"><input id="mAmt" type="number" min="0" step="any" value="1000" inputmode="decimal" aria-label="Amount">
+          <div class="seg" id="mSeg" role="radiogroup" aria-label="Asset"><button type="button" data-v="USDC" class="on">USDC</button><button type="button" data-v="USDT">USDT</button><button type="button" data-v="ETH">ETH</button></div></div>
+        <span class="msub" id="mInSub"></span>
+      </div>
+      <div class="mn m-hub" id="mHub"></div>
+      <div class="m-groups" id="mGroups"></div>
+    </div>
+  </section>
+
+  <div class="home" data-on="home" id="homeView">
+    <div class="home-main">
+      <div class="hbar"><span class="chip" id="hWallet"><i></i>No wallet</span><select class="sel" id="hChain" aria-label="Network"><option value="">All chains</option></select>
+        <button class="btn btn-sm" id="hRefresh" type="button">Refresh</button><span class="muted" id="hState" style="font-size:12.5px"></span></div>
+      <section class="panel">
+        <div class="panel-h"><h2>Portfolio</h2><span class="muted" id="hNets"></span></div>
+        <div class="pf" id="hPortfolio"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-h"><h2>Positions</h2><div class="tabs" id="hTabs" role="tablist"></div></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Protocol</th><th class="hide-sm">Type</th><th class="r">Supplied</th><th class="r hide-sm">Borrowed</th>
+            <th class="hide-sm hide-md" title="How much of the liquidation limit the loan uses.">Health</th><th class="r hide-sm">APY</th><th></th></tr></thead>
+          <tbody id="hRows"></tbody></table></div>
+      </section>
+    </div>
+    <aside class="panel">
+      <div class="panel-h"><h2>Wallet</h2><span class="muted" id="hTokTotal"></span></div>
+      <ul class="toks" id="hToks"></ul>
+      <p class="hnote" id="hNote" hidden></p>
+    </aside>
+  </div>
+
+  <div class="perps" data-on="perps" id="perpsView">
+    <section class="panel pp-bar">
+      <div class="dd pp-pick" id="ppDD">
+        <button type="button" class="dd-btn" id="ppPickBtn" aria-haspopup="dialog" aria-expanded="false" title="All markets (press /)"><span id="ppCoinIc"></span><b id="ppCoin">ETH</b><span class="pp-max" id="ppLevMax"></span>
+          <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+      </div>
+      <div class="pp-pv"><div class="pp-price num" id="ppPrice">—</div><div id="ppVenue"></div></div>
+      <dl class="pp-stats" id="ppStats"></dl>
+      <div class="pp-chips"><button type="button" class="chip-btn" id="ppLevChip" title="Leverage">5×</button><span class="chip-btn" id="ppMode">Cross</span></div>
+      <div class="pp-venues" id="ppVenues"></div>
+      <div class="pp-pk panel" id="ppPick" hidden role="dialog" aria-label="All perp markets">
+        <div class="pk-top"><input class="pp-search" id="ppSearch" placeholder="Search any asset on 6 venues" aria-label="Search markets" autocomplete="off"><button type="button" class="btn btn-sm" id="ppPkClose">Esc</button></div>
+        <div class="pk-bar"><div class="tabs" id="ppPkTabs"><button type="button" data-t="all" class="on">All markets</button><button type="button" data-t="crypto">Crypto</button><button type="button" data-t="tradfi">TradFi</button><button type="button" data-t="fav">★ Favourites</button></div>
+          <div class="tabs pk-ven" id="ppPkVen"></div></div>
+        <div class="tabs pk-subs" id="ppPkSubs"></div>
+        <div class="pk-head" id="ppPkHead"></div>
+        <div class="pk-rows" id="ppPkRows" role="listbox"></div>
+        <div class="pk-foot"><span><kbd>/</kbd> open</span><span><kbd>↑↓</kbd> navigate</span><span><kbd>Enter</kbd> select</span><span><kbd>Esc</kbd> close</span><span class="muted" id="ppPkCount"></span></div>
+      </div>
+    </section>
+    <div class="pp-grid">
+      <section class="panel pp-chart">
+        <div class="pp-ch-h"><div class="tabs" id="ppTf"><button type="button" data-tf="1m">1m</button><button type="button" data-tf="5m">5m</button><button type="button" data-tf="15m">15m</button><button type="button" data-tf="1h" class="on">1h</button><button type="button" data-tf="4h">4h</button><button type="button" data-tf="1d">1D</button></div>
+          <div class="pp-ohlc num" id="ppOhlc"></div><span class="muted pp-note" id="ppChartNote"></span></div>
+        <div class="tv" id="ppTv"></div>
+      </section>
+      <section class="panel pp-poolp"><div class="pp-bh"><b>Liquidity pool</b></div><div id="ppPool"></div></section>
+      <section class="panel pp-book">
+        <div class="pp-bh"><div class="tabs" id="ppBookTabs"><button type="button" data-t="book" class="on">Order book</button><button type="button" data-t="trades">Trades</button></div></div>
+        <div class="ob-head" id="ppObHead"></div>
+        <div class="ob" id="ppBook"></div>
+      </section>
+      <aside class="panel pp-ticket">
+        <div class="ticket-ext" id="ppExt"></div>
+        <div class="ticket-body">
+          <div class="tabs pp-type" id="ppType"><button type="button" data-v="market" class="on">Market</button><button type="button" data-v="limit">Limit</button></div>
+          <div class="pp-side" id="ppSide" role="radiogroup" aria-label="Direction"><button type="button" data-v="long" class="on">Buy / Long</button><button type="button" data-v="short">Sell / Short</button></div>
+          <div class="kv"><span id="ppAvailL">Available to trade</span><span><b class="num" id="ppAvail">0 USDC</b> <button type="button" class="link" id="ppAddFunds">Add funds</button></span></div>
+          <div class="kv"><span>Current position</span><b class="num" id="ppCurPos">0</b></div>
+          <div class="field" id="ppPxF" hidden><label for="ppPx"><span>Limit price</span><button type="button" class="link" id="ppMid">Mid</button></label>
+            <div class="box"><input id="ppPx" type="number" min="0" step="any" inputmode="decimal"><span class="unit">USD</span></div></div>
+          <div class="field"><label for="ppSz"><span>Size</span><span class="muted" id="ppMaxSz"></span></label>
+            <div class="box"><input id="ppSz" type="number" min="0" step="any" value="100" inputmode="decimal"><span class="unit">USDC</span></div>
+            <input type="range" class="lev-range pp-pct" id="ppPctR" min="0" max="100" step="1" value="0" aria-label="Size as % of max">
+            <div class="chips" id="ppPct"><button type="button" data-p="25">25%</button><button type="button" data-p="50">50%</button><button type="button" data-p="75">75%</button><button type="button" data-p="100">100%</button></div></div>
+          <div class="field"><label for="ppLev"><span id="ppLevLbl">Leverage · cross</span><span class="lev-L num" id="ppLevX">5×</span></label>
+            <input type="range" class="lev-range" id="ppLev" min="1" max="25" step="1" value="5" aria-label="Leverage"></div>
+          <label class="sw" id="ppReduceW"><input type="checkbox" id="ppReduce"><i></i>Reduce only</label>
+          <div class="field" id="ppSlipF" hidden><label><span>Max slippage</span></label><div class="chips" id="ppSlip"><button type="button" data-s="0.003">0.3%</button><button type="button" data-s="0.005">0.5%</button><button type="button" data-s="0.01">1%</button><button type="button" data-s="0.02">2%</button></div></div>
+          <button class="cta" id="ppGo" type="button">Buy / Long</button>
+          <dl class="kvs" id="ppSum"></dl>
+          <p class="fine" id="ppFine"></p>
+          <div class="pp-dep" id="ppMove" hidden><span id="ppMvTxt"></span>
+            <div class="row"><input id="ppMvAmt" type="number" min="0" step="any" placeholder="USDC" inputmode="decimal" aria-label="USDC to move"><button class="btn btn-sm" type="button" id="ppMvTo">Move</button><button class="btn btn-sm" type="button" id="ppMvBack">Back to main</button></div></div>
+          <div class="pp-dep" id="ppDep" hidden><b style="color:var(--fg)">Fund your Hyperliquid account</b><br>Sends native USDC from Arbitrum to Hyperliquid's bridge. Arrives in about a minute; minimum 5 USDC (smaller deposits are lost by the bridge).
+            <div class="row"><input id="ppDepAmt" type="number" min="5" step="any" placeholder="USDC" inputmode="decimal" aria-label="USDC to deposit"><button class="btn btn-sm" type="button" id="ppDepGo">Deposit</button></div></div>
+        </div>
+      </aside>
+      <section class="panel pp-pos">
+        <div class="panel-h"><div class="tabs" id="ppTabs"><button type="button" data-t="pos" class="on">Positions</button><button type="button" data-t="ord">Open orders</button><button type="button" data-t="hist">Trade history</button></div><span class="muted" id="ppEq"></span></div>
+        <div class="table-wrap"><table><thead id="ppHead"></thead><tbody id="ppRows"></tbody></table></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="op-top" data-on="options">
+    <h1>Options <span class="muted">best price across Derive, Aevo, Paradex, Hypercall and CallPut</span></h1>
+  </section>
+  <div class="op-wrap" data-on="options">
+    <section class="panel op-main">
+      <div class="op-step"><span class="op-n">1</span><span class="op-lbl">Asset</span><div class="tabs op-unders" id="opUnders"></div><span class="op-spot" id="opSpot"></span></div>
+      <div class="op-step"><span class="op-n">2</span><span class="op-lbl">Expiry</span><div class="chips op-days" id="opDays"></div></div>
+      <div class="op-step"><span class="op-n">3</span><span class="op-lbl">Direction</span><div class="chips op-dirs" id="opDirs"></div></div>
+      <div class="op-step"><span class="op-n op-n2">⇄</span><span class="op-lbl">Venues</span><div class="chips op-days op-vens" id="opVenue"></div></div>
+      <div class="op-explain"><p id="opExplain"></p><span class="muted op-note" id="opNote"></span><button type="button" class="link" id="opAllK">Show all strikes</button></div>
+      <div class="op-chain" id="opChain"></div>
+    </section>
+    <aside class="panel ticket op-ticket" id="opTicket"></aside>
+  </div>
+  <section class="panel" data-on="options" id="opPosP">
+    <div class="panel-h"><h2>My options <span class="muted" id="opPosNote"></span></h2><button class="btn btn-sm" type="button" id="opRefresh">Refresh</button></div>
+    <div id="opPos"></div>
+  </section>
+  <section class="panel" data-on="options" style="margin-top:14px;padding:14px 20px">
+    <div class="muted" style="margin-bottom:8px">Also on onchain options (no third-party trading yet, opens their app):</div><div class="op-links" id="opLinks"></div>
+  </section>
+
+  <div class="swapv" data-on="swap" id="swapView">
+    <div class="sw-head"><h1>Swap &amp; bridge <span class="fire">anything.</span></h1>
+      <p>Any token on 60+ EVM chains. Vess finds the best route across DEXs and bridges and you confirm once. Routing by LI.FI.</p></div>
+    <div class="sw-grid">
+      <section class="panel sw-card">
+        <div class="sw-top"><b>Swap</b><button type="button" class="chip-btn" id="swSlipBtn">Slippage 0.5%</button></div>
+        <div class="chips sw-slip" id="swSlip" hidden><button type="button" data-s="0.001">0.1%</button><button type="button" data-s="0.005">0.5%</button><button type="button" data-s="0.01">1%</button><button type="button" data-s="0.03">3%</button></div>
+        <div class="sw-leg">
+          <div class="sw-lbl"><span>From</span><span id="swFromBal"></span></div>
+          <div class="sw-row"><input id="swAmt" type="number" min="0" step="any" value="100" inputmode="decimal" aria-label="Amount to send"><button type="button" class="tok" id="swFromTok" data-side="from"></button></div>
+          <div class="sw-sub"><span class="muted" id="swFromUsd"></span><button type="button" class="link" id="swMax">Max</button></div>
+        </div>
+        <button type="button" class="sw-flip" id="swFlip" aria-label="Swap direction"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16m0 0l-4-4m4 4l4-4M17 20V4m0 0l-4 4m4-4l4 4"/></svg></button>
+        <div class="sw-leg">
+          <div class="sw-lbl"><span>To</span><span id="swToBal"></span></div>
+          <div class="sw-row"><div class="sw-out num" id="swOut">0</div><button type="button" class="tok" id="swToTok" data-side="to"></button></div>
+          <div class="sw-sub"><span class="muted" id="swToUsd"></span></div>
+        </div>
+        <button class="cta" id="swGo" type="button">Enter an amount</button>
+      </section>
+      <aside class="panel sw-route" id="swRoute"></aside>
+    </div>
+    <div class="sw-modal" id="swPick" hidden role="dialog" aria-modal="true" aria-label="Select a token">
+      <div class="panel sw-dlg">
+        <div class="panel-h"><h2 id="swPickTitle">Select token</h2><button type="button" class="btn btn-sm" id="swPickClose">Close</button></div>
+        <div class="sw-pickbody">
+          <div class="sw-chains"><input class="pp-search" id="swChainQ" placeholder="Search chains" aria-label="Search chains"><div id="swChains"></div></div>
+          <div class="sw-toks"><input class="pp-search" id="swTokQ" placeholder="Search name or paste address" aria-label="Search tokens"><div id="swToks"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section class="hero" data-on="fixed">
+    <div>
+      <h1>Lock a <span class="fire">fixed rate</span>.</h1>
+      <p>Lend or borrow at a rate that can't move until maturity, on Morpho Midnight (routed by Tenor). Pick a maturity, see your exact payout or cost, confirm once. Exit early at the market rate, or hold to maturity.</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Best fixed lend</dt><dd class="num fire" id="fxStatLend">—</dd></div>
+      <div><dt>Cheapest fixed borrow</dt><dd class="num" id="fxStatBorrow">—</dd></div>
+      <div><dt>Maturities</dt><dd class="num" id="fxStatN">—</dd></div>
+    </dl>
+  </section>
+  <div class="grid" data-on="fixed" id="fxGrid">
+    <aside class="panel ticket">
+      <div class="panel-h"><h2>Fixed rate</h2><div class="seg" id="fxSide" role="radiogroup"><button type="button" data-v="lend" class="on">Lend</button><button type="button" data-v="borrow">Borrow</button></div></div>
+      <div class="ticket-body">
+        <div class="field"><label>Market <button class="link" type="button" id="fxChange">Change</button></label><button type="button" class="lev-mkt" id="fxMkt"></button></div>
+        <div class="field"><label>Maturity</label><div class="chips fx-mats" id="fxMats"></div></div>
+        <div class="field"><label for="fxAmt" id="fxAmtLbl">You lend</label>
+          <div class="box"><input id="fxAmt" type="number" min="0" step="any" value="1000" inputmode="decimal"><span class="unit" id="fxUnit">USDC</span></div></div>
+        <div class="field" id="fxColF" hidden><label for="fxCol"><span>Collateral</span><button class="link" type="button" id="fxColSug">Suggest</button></label>
+          <div class="box"><input id="fxCol" type="number" min="0" step="any" inputmode="decimal"><select class="sel fx-colsel" id="fxColTok" aria-label="Collateral token"></select></div>
+          <div class="gauge" id="fxGauge" aria-hidden="true"></div><div class="note" id="fxColHint"></div></div>
+        <dl class="facts" id="fxSum"></dl>
+        <button class="cta" id="fxGo" type="button">Lend</button>
+        <p class="fine" id="fxFine"></p>
+      </div>
+    </aside>
+    <section class="panel" id="fxMarketsP">
+      <div class="panel-h"><h2>Fixed-rate markets <span class="muted" id="fxCount"></span></h2><span class="muted hide-sm">Annual rates (APR), locked until maturity. Lending is backed by the listed collateral.</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Market</th><th class="hide-sm">Matures</th><th class="r">Lend APR</th><th class="r">Borrow APR</th><th class="r hide-sm hide-md">Can lend</th><th class="r hide-sm hide-md">Can borrow</th><th></th></tr></thead>
+        <tbody id="fxRows"></tbody></table></div>
+    </section>
+  </div>
+  <section class="panel" data-on="fixed" id="fxPosP">
+    <div class="panel-h"><h2>My fixed-rate positions <span class="muted" id="fxPosNote"></span></h2><button class="btn btn-sm" type="button" id="fxRefresh">Refresh</button></div>
+    <div id="fxPos"></div>
+  </section>
+
+  <section class="hero" data-on="pt">
+    <div>
+      <h1>Leverage <span class="fire">fixed yield</span> with Pendle PT.</h1>
+      <p>Buy a Pendle PT, borrow against it on Morpho, buy more. Your yield is locked until maturity; you only pay the variable borrow rate. In and out in one confirmation, or hold to maturity and redeem 1:1.</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Best net APY at 3×</dt><dd class="num fire" id="ptStatNet">—</dd></div>
+      <div><dt>Highest fixed APY</dt><dd class="num" id="ptStatFix">—</dd></div>
+      <div><dt>Live PT markets</dt><dd class="num" id="ptStatMkts">—</dd></div>
+    </dl>
+  </section>
+  <div class="lev-grid" data-on="pt" id="ptGrid">
+    <section class="panel" id="ptOv"></section>
+    <aside class="panel ticket">
+      <div class="panel-h"><h2 id="ptTitle">Open PT loop</h2>
+        <div class="seg" id="ptTabs" role="tablist" hidden><button type="button" data-t="adjust" class="on">Adjust</button><button type="button" data-t="close">Close</button><button type="button" data-t="roll">Roll</button></div></div>
+      <div class="ticket-body">
+        <div class="field"><label>Market <button class="link" type="button" id="ptChange">Change</button></label><button type="button" class="lev-mkt" id="ptMkt"></button></div>
+        <div class="field" id="ptDepF"><label for="ptDep">You deposit</label>
+          <div class="box"><input id="ptDep" type="number" min="0" step="any" value="1000" inputmode="decimal"><span class="unit" id="ptDepUnit">USDC</span></div><div class="note" id="ptDepHint"></div></div>
+        <div class="field" id="ptLF"><label for="ptL"><span>Leverage</span><span class="lev-L num" id="ptLx">3.00×</span></label>
+          <input type="range" class="lev-range" id="ptL" min="1" max="5" step="0.05" value="3" aria-label="Leverage"><div class="chips" id="ptChips"></div></div>
+        <div class="field" id="ptRollF" hidden><label for="ptRollTo">Roll into</label><select class="sel" id="ptRollTo" style="width:100%"></select></div>
+        <label class="sw" id="ptKeepF" hidden><input type="checkbox" id="ptKeep"><i></i>Keep the rest as PT until maturity (no sell, redeem later for free)</label>
+        <div class="route" id="ptRoute"></div>
+        <dl class="facts" id="ptSum"></dl>
+        <div class="kv" style="margin-top:12px"><span>Slippage</span><span class="chips" id="ptSlip" style="margin:0"><button type="button" data-s="0.002">0.2%</button><button type="button" data-s="0.005">0.5%</button><button type="button" data-s="0.01">1%</button></span></div>
+        <button class="cta" id="ptGo" type="button">Open</button>
+        <p class="fine" id="ptFine"></p>
+      </div>
+    </aside>
+  </div>
+  <section class="panel" data-on="pt" id="ptWalletP" hidden>
+    <div class="panel-h"><h2>PT in your wallet</h2><span class="muted">Hold to maturity, then redeem 1:1 with no price impact</span></div>
+    <div id="ptWallet"></div>
+  </section>
+  <section class="panel" data-on="pt" id="ptMarketsP">
+    <div class="panel-h"><h2>PT loop markets <span class="muted" id="ptCount"></span></h2><span class="muted hide-sm">Net APY = fixed APY × leverage − borrow APY × (leverage − 1), until maturity.</span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>PT market</th><th class="hide-sm">Matures</th><th class="r">Fixed APY</th><th class="r hide-sm">Borrow</th>
+        <th class="r hide-sm hide-md" title="Morpho's liquidation LTV for this pair">LLTV</th><th class="r hide-sm" title="Highest leverage Vess lets you take (90% of the limit)">Max</th>
+        <th class="r" id="ptNetTh">Net APY</th><th class="r hide-sm hide-md">Borrowable</th><th></th></tr></thead>
+      <tbody id="ptRows"></tbody></table></div>
+  </section>
+
+  <section class="hero" data-on="borrow">
+    <div>
+      <h1>Borrow stablecoins against your ETH at the <span class="fire">lowest rate</span> in DeFi.</h1>
+      <p>Vess checks Aave, Morpho, Spark and Fluid on every network, every minute, and lets you borrow from the cheapest one in a few clicks. Repay any time to get your ETH back.</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Lowest rate now</dt><dd class="num fire" id="statRate">—</dd></div>
+      <div><dt>Markets checked</dt><dd class="num" id="statMarkets">—</dd></div>
+      <div><dt>Networks</dt><dd class="num" id="statNets">—</dd></div>
+    </dl>
+  </section>
+
+  <div class="grid" data-on="borrow">
+    <aside class="panel ticket" id="borrow">
+      <div class="panel-h"><h2>Borrow</h2><span class="muted">against ETH</span></div>
+      <div class="ticket-body">
+        <div class="field">
+          <label for="amount">You borrow</label>
+          <div class="box"><input id="amount" type="number" min="0" step="any" value="500" inputmode="decimal">
+            <div class="seg" role="radiogroup" aria-label="Stablecoin"><button type="button" role="radio" data-v="USDC" class="on" aria-checked="true">USDC</button><button type="button" role="radio" data-v="USDT" aria-checked="false">USDT</button></div>
+            <select id="asset" hidden><option value="USDC">USDC</option><option value="USDT">USDT</option></select></div>
+        </div>
+        <div class="field">
+          <label>Network</label>
+          <select id="chain" hidden><option value="">All networks</option></select>
+          <div class="dd" id="chainDD">
+            <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false"><b id="chainLabel">All networks</b><span class="num" id="chainMeta"></span>
+              <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+            <div class="dd-list" role="listbox" id="chainList" hidden></div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="collateral"><span>You lock as collateral</span><span class="tag" id="colTag">AUTO</span></label>
+          <div class="box"><input id="collateral" type="number" min="0" step="any" inputmode="decimal"><span class="unit">ETH</span></div>
+          <div id="colHint"></div>
+        </div>
+        <section id="best" aria-live="polite"><p class="empty">Checking every market for the cheapest rate…</p></section>
+      </div>
+    </aside>
+
+    <section class="panel" id="markets">
+      <div class="panel-h"><h2>All markets <span class="muted" id="ratesCount"></span></h2><span class="muted hide-sm">Cheapest first. Markets that can't lend your amount are hidden.</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Protocol</th><th class="hide-sm">Network</th>
+            <th class="r" title="Variable yearly interest rate. Moves with demand.">Borrow rate</th>
+            <th class="r hide-sm hide-md" title="What your loan costs over a year at today's rate.">Cost / year</th>
+            <th class="r hide-sm" title="Most you can borrow per $1 of ETH.">Max LTV</th>
+            <th class="r hide-sm hide-md" title="How much the market can still lend.">Available</th>
+            <th class="hide-sm" title="How much of this market's borrowing limit your loan would use with your collateral. Above 80% is risky.">Limit used</th><th></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="status">Loading…</p>
+    </section>
+  </div>
+
+  <section class="hero" data-on="lev">
+    <div>
+      <h1>Multiply your ETH. <span class="fire">One confirmation.</span></h1>
+      <p>Pick a market and how much exposure you want. Vess loops borrow → swap → supply for you in a single batch, and unwinds the same way whenever you want out.</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Best net APY at 2×</dt><dd class="num fire" id="levStatNet">—</dd></div>
+      <div><dt>Markets</dt><dd class="num" id="levStatMkts">—</dd></div>
+      <div><dt>Up to</dt><dd class="num" id="levStatMax">—</dd></div>
+    </dl>
+  </section>
+
+  <div class="lev-grid" data-on="lev" id="levGrid">
+    <section class="panel" id="levOv"></section>
+    <aside class="panel ticket" id="levTicket">
+      <div class="panel-h"><h2 id="levTitle">Open position</h2>
+        <div class="seg" id="levTabs" role="tablist" hidden><button type="button" data-t="adjust" class="on">Adjust</button><button type="button" data-t="close">Close</button></div></div>
+      <div class="ticket-body">
+        <div class="field"><label>Market <button class="link" type="button" id="levChange">Change</button></label><button type="button" class="lev-mkt" id="levMkt"></button></div>
+        <div class="field" id="levDepF"><label for="levDep">You deposit</label>
+          <div class="box"><input id="levDep" type="number" min="0" step="any" value="1" inputmode="decimal"><span class="unit">ETH</span></div><div id="levDepHint" class="note"></div></div>
+        <div class="field" id="levLF"><label for="levL"><span>Leverage</span><span class="lev-L num" id="levLx">2.00×</span></label>
+          <input type="range" class="lev-range" id="levL" min="1" max="3" step="0.05" value="2" aria-label="Leverage">
+          <div class="chips" id="levChips"></div></div>
+        <div class="route" id="levRoute"></div>
+        <dl class="facts" id="levSum"></dl>
+        <button class="cta" id="levGo" type="button">Open</button>
+        <p class="fine" id="levFine"></p>
+      </div>
+    </aside>
+  </div>
+
+  <section class="panel" data-on="lev" id="levMarketsP">
+    <div class="panel-h"><h2>Leverage markets <span class="muted" id="levCount"></span></h2><span class="muted hide-sm">Net APY is on your deposit: ETH yield × leverage − borrow cost × (leverage − 1).</span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Protocol</th><th class="hide-sm">Network</th>
+        <th class="r hide-sm hide-md" title="What ETH supplied as collateral earns.">ETH earns</th><th class="r" title="Variable borrow rate.">Borrow rate</th>
+        <th class="r hide-sm hide-md" title="Highest leverage Vess lets you take here (90% of the borrow limit).">Max</th>
+        <th class="r" id="levNetTh">Net APY</th><th class="r hide-sm hide-md" id="levDropTh">ETH can fall</th><th></th></tr></thead>
+      <tbody id="levRows"></tbody></table></div>
+  </section>
+
+  <section class="hero" data-on="lend">
+    <div>
+      <h1>Earn on your stablecoins at the <span class="fire">highest rate</span> in DeFi.</h1>
+      <p>Vess compares Aave, Morpho vaults, Spark and Fluid on every network, every minute. Deposit USDC or USDT in one confirmation and withdraw whenever you want.</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Best rate now</dt><dd class="num fire" id="lendStatRate">—</dd></div>
+      <div><dt>Markets checked</dt><dd class="num" id="lendStatMkts">—</dd></div>
+      <div><dt>Networks</dt><dd class="num" id="lendStatNets">—</dd></div>
+    </dl>
+  </section>
+
+  <div class="grid" data-on="lend" id="lendGrid">
+    <aside class="panel ticket">
+      <div class="panel-h"><h2>Deposit</h2><span class="muted">earn yield</span></div>
+      <div class="ticket-body">
+        <div class="field">
+          <label for="lendAmt">You deposit</label>
+          <div class="box"><input id="lendAmt" type="number" min="0" step="any" value="1000" inputmode="decimal">
+            <div class="seg" id="lendSeg" role="radiogroup" aria-label="Stablecoin"><button type="button" role="radio" data-v="USDC" class="on" aria-checked="true">USDC</button><button type="button" role="radio" data-v="USDT" aria-checked="false">USDT</button></div></div>
+        </div>
+        <div class="field">
+          <label>Network</label>
+          <div class="dd" id="lendDD">
+            <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false"><b id="lendChainLabel">All networks</b><span class="num" id="lendChainMeta"></span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+            <div class="dd-list" role="listbox" id="lendChainList" hidden></div>
+          </div>
+        </div>
+        <section id="lendBest" aria-live="polite"><p class="empty">Checking every market for the best rate…</p></section>
+      </div>
+    </aside>
+    <section class="panel">
+      <div class="panel-h"><h2>All lending markets <span class="muted" id="lendCount"></span></h2><span class="muted hide-sm">Highest rate first. Markets that can't take your amount are hidden.</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Protocol</th><th class="hide-sm">Network</th>
+            <th class="r" title="Variable yearly yield, after fees. Moves with demand.">APY</th>
+            <th class="r hide-sm hide-md" title="What your deposit earns over a year at today's rate.">Earn / year</th>
+            <th class="r hide-sm" title="Total deposited in this market.">Deposits</th>
+            <th class="r hide-sm hide-md" title="How much could be withdrawn right now (the rest is lent out).">Withdrawable</th><th></th>
+          </tr></thead>
+          <tbody id="lendRows"></tbody>
+        </table>
+      </div>
+      <p id="lendStatus">Loading…</p>
+    </section>
+  </div>
+
+
+  <div class="lower">
+    <section class="panel" data-on="lend" id="tab-deposits">
+      <div class="panel-h"><h2>My deposits <span class="muted" id="depChain"></span></h2><button id="refreshDep" class="btn btn-sm">Refresh</button></div>
+      <div id="deposits"></div>
+    </section>
+    <section class="panel" data-on="borrow lev" id="tab-positions">
+      <div class="panel-h"><h2>My loans <span class="muted" id="posChain"></span></h2><button id="refreshPos" class="btn btn-sm">Refresh</button></div>
+      <div id="positions"></div>
+    </section>
+    <section class="panel" data-on="home borrow lev lend perps swap pt fixed options">
+      <div class="panel-h"><h2>Activity</h2><span class="muted">Every wallet step, newest first</span></div>
+      <ol id="log"><li id="logEmpty"><span class="muted">Nothing yet.</span></li></ol>
+    </section>
+  </div>
+
+  <section class="explain" data-on="borrow">
+    <div><h3>How borrowing works</h3><p>You lock ETH as collateral and receive USDC or USDT in your wallet. Your wallet asks you to confirm each step (wrap, approve, deposit, borrow). Vess never holds your funds.</p></div>
+    <div><h3>What liquidation means</h3><p>Each market sets a limit on how much you can borrow per dollar of ETH. If ETH falls far enough that your loan crosses it, the protocol sells part of your ETH to repay the loan, plus a penalty.</p></div>
+    <div><h3>Getting your ETH back</h3><p>In My loans, one click repays the loan with interest and returns your ETH. You need the owed USDC or USDT in your wallet, slightly more than you borrowed.</p></div>
+  </section>
+</div>
+
+</div><!-- .main -->
+
+<div id="step" role="status" aria-live="polite"></div>
+
+<script src="lev.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+// chains whose gas token is ETH, so ETH can be wrapped into WETH; elsewhere the user must already hold WETH
+const ETH_GAS = new Set([1, 10, 8453, 42161, 59144, 534352, 324, 1868, 57073, 130, 4326]);
+const SAFE = 0.8; // warn above 80% of the protocol limit (Morpho's limit is its liquidation LTV)
+let data = { rates: [] }, busy = false, account = null, positions = [];
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtUsd = n => n == null ? 'n/a' : n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${n.toFixed(0)}`;
+const money = n => '$' + n.toLocaleString(undefined, { minimumFractionDigits: n < 100 ? 2 : 0, maximumFractionDigits: n < 100 ? 2 : 0 });
+const pct = x => (x * 100).toFixed(2) + '%';
+const isUsdt = s => /^USD(T|T0|₮0)$/.test(s);
+
+// progress toast while a wallet flow runs; every line also goes to the Activity log
+let stepTimer;
+const log = (msg, cls = '') => {
+  $('logEmpty')?.remove();
+  $('log').insertAdjacentHTML('afterbegin', `<li class="${cls}"><time>${new Date().toLocaleTimeString()}</time><span>${esc(msg)}</span></li>`);
+  const t = $('step'); clearTimeout(stepTimer);
+  const text = busy && cls !== 'bad' ? msg.replace(/: confirm in wallet…$/, ': confirm in your wallet') : msg;
+  t.className = 'show ' + cls; t.innerHTML = (busy && cls !== 'bad' ? '<span class="spin"></span>' : '') + `<span>${esc(text)}</span>`;
+  if (!busy || cls === 'bad') stepTimer = setTimeout(() => t.className = cls, cls === 'bad' ? 9000 : 4000);
+};
+// borrow() calls this when it finishes: bring the new loan into view
+function showTab(t) { $('tab-' + t)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+function candidates() {
+  const want = $('asset').value, amt = +$('amount').value || 0, chain = $('chain').value;
+  return data.rates.filter(r =>
+    (want === 'USDT' ? isUsdt(r.asset.symbol) : r.asset.symbol === want) &&
+    (!chain || String(r.chainId) === chain) &&
+    (r.liquidityUsd == null || r.liquidityUsd >= amt));
+}
+const colUsd = () => (+$('collateral').value || 0) * (data.ethUsd || 0);
+const yourLtv = r => { const c = colUsd(); return c ? (+$('amount').value || 0) / c : Infinity; };
+// share of the protocol's limit the loan would use
+// heat colour for position t (0..1) along cream → amber → ember → red
+const HEAT = [[0, [241, 217, 181]], [.55, [255, 192, 69]], [.8, [255, 122, 26]], [1, [255, 59, 47]]];
+function heat(t) {
+  const j = HEAT.findIndex(([x]) => x >= t), [x1, c1] = HEAT[Math.max(j, 1)], [x0, c0] = HEAT[Math.max(j, 1) - 1], f = (t - x0) / (x1 - x0 || 1);
+  return `rgb(${c0.map((v, i) => Math.round(v + (c1[i] - v) * f)).join(',')})`;
+}
+// n segments, lit up to the share of the limit used; `mark` outlines the 80% warning segment
+const gauge = (used, n, mark) => Array.from({ length: n }, (_, i) =>
+  `<i style="--c:${heat(i / (n - 1))}" class="${isFinite(used) && i < Math.ceil(Math.min(used, 1) * n - 1e-9) ? 'on' : ''}${mark && i === Math.round(SAFE * n) - 1 ? ' mark' : ''}"></i>`).join('');
+
+function risk(r) {
+  const used = yourLtv(r) / r.ltv;
+  const level = used > 1 ? 'over' : used > SAFE ? 'risky' : used > 0.6 ? 'ok' : 'safe';
+  return { used, level, label: { safe: 'Safe', ok: 'OK', risky: 'Risky', over: 'Over limit' }[level] };
+}
+
+// Suggested collateral: the loan uses about half of what the best market allows, at today's ETH price.
+// Recomputed on every render (so every rate refresh) until the user types their own amount.
+const TARGET = 0.5;
+let colAuto = true;
+const suggest = best => { const amt = +$('amount').value || 0; return best && data.ethUsd && amt ? Math.ceil(amt / (data.ethUsd * best.ltv * TARGET) * 1e4) / 1e4 : 0; };
+function useSuggested() { colAuto = true; render(); }
+
+function render() {
+  const list = candidates(), best = list[0], amt = +$('amount').value || 0, sym = $('asset').value;
+  const sug = suggest(best);
+  if (colAuto && sug) $('collateral').value = sug;
+  const c = colUsd(), col = +$('collateral').value || 0;
+  $('colTag').hidden = !colAuto;
+  $('colHint').innerHTML = !data.ethUsd ? '' : !c ? 'Enter how much ETH to lock.'
+    : colAuto ? `≈ <b>${money(c)}</b>. Sized so your loan uses half the limit; updates with the ETH price.`
+    : `≈ <b>${money(c)}</b>.${sug && Math.abs(sug - col) > 1e-6 ? ` <button class="link" onclick="useSuggested()">Use suggested ${sug} ETH</button>` : ''}`;
+
+  $('ethPrice').textContent = data.ethUsd ? money(data.ethUsd) : '—';
+  $('statRate').textContent = best ? pct(best.apy) : '—';
+  $('statMarkets').textContent = data.rates.length || '—';
+  $('statNets').textContent = new Set(data.rates.map(r => r.chainId)).size || '—';
+
+  if (best) {
+    const k = risk(best), fin = isFinite(k.used) && amt > 0, blocked = k.level === 'over' || !(amt > 0), p = esc(best.protocol);
+    const liq = data.ethUsd * k.used, fall = 1 - k.used;
+    $('best').innerHTML = `
+      <div class="q-top"><span>Cheapest for ${esc(amt.toLocaleString())} ${esc(sym)}</span><span>best of ${list.length}</span></div>
+      <div class="q-main"><div class="q-apy num fire">${pct(best.apy)}</div>
+        <div class="q-who"><b>${p}</b><span>on ${esc(best.chain)} · per year, variable</span></div></div>
+      <dl class="facts">
+        <div><dt>Interest per year</dt><dd class="num">${money(amt * best.apy)}</dd></div>
+        <div><dt>Max you could borrow</dt><dd class="num">${c ? money(c * best.ltv) : '—'}</dd></div>
+        <div><dt>Liquidated if ETH hits</dt><dd class="num lv-${k.level}">${fin && fall > 0 ? '≈ ' + money(liq) : fin ? 'now' : '—'}</dd></div>
+        <div><dt>Available to lend</dt><dd class="num">${fmtUsd(best.liquidityUsd)}</dd></div>
+      </dl>
+      <div class="risk"><div class="risk-row"><span>Loan uses <b class="num">${fin ? Math.round(k.used * 100) + '%' : '—'}</b> of the limit</span><b class="lv-${k.level}">${k.label}</b></div>
+        <div class="gauge" aria-hidden="true">${gauge(fin ? k.used : NaN, 28, true)}</div>
+        <div class="gauge-scale" aria-hidden="true"><span>Safe</span><span>80%</span><span>Limit</span></div></div>
+      ${k.level === 'risky' ? `<p class="note warn">Close to the limit: a ${Math.round(fall * 100)}% drop in ETH would trigger liquidation.</p>`
+        : k.level === 'over' && amt > 0 ? `<p class="note over">More than ${p} allows for ${esc(col.toLocaleString())} ETH. Borrow less or lock more ETH.</p>`
+        : fin ? `<p class="note">ETH can fall ${Math.round(fall * 100)}% from ${money(data.ethUsd)} before liquidation.</p>` : ''}
+      <button class="cta ${k.level === 'risky' ? 'warn' : ''}" data-i="0" ${blocked ? 'disabled' : ''}>${busy ? 'Waiting for your wallet…' : k.level === 'over' ? 'Borrow less or lock more ETH' : !(amt > 0) ? 'Enter an amount' : `Borrow ${esc(amt.toLocaleString())} ${esc(best.asset.symbol)} on ${p}`}</button>
+      <p class="fine">You'll confirm 1–4 steps in your wallet. Network fees extra.</p>`;
+  } else {
+    $('best').innerHTML = data.rates.length
+      ? `<p class="empty">No market can lend ${esc(amt.toLocaleString())} ${esc(sym)}${$('chain').value ? ' on this network' : ''}. Try a smaller amount${$('chain').value ? ' or all networks' : ''}.</p>`
+      : `<p class="empty">Checking every market for the cheapest rate…</p>`;
+  }
+
+  $('ratesCount').textContent = list.length ? `· ${list.length}` : '';
+  $('rows').innerHTML = list.length ? list.map((r, i) => {
+    const k = risk(r);
+    return `<tr class="${i ? '' : 'top'}">
+      <td class="proto"><b>${esc(r.protocol)}${i ? '' : '<span class="best-tag" style="display:inline">BEST</span>'}</b><span><span class="show-sm">${esc(r.chain)} · </span><span class="hide-sm">${esc(r.market)} · </span>${esc(r.asset.symbol)}</span></td>
+      <td class="hide-sm">${esc(r.chain)}</td>
+      <td class="r num"><b>${pct(r.apy)}</b></td>
+      <td class="r num hide-sm hide-md">${amt > 0 ? money(amt * r.apy) : '—'}</td>
+      <td class="r num hide-sm">${pct(r.ltv)}</td>
+      <td class="r num hide-sm hide-md">${fmtUsd(r.liquidityUsd)}</td>
+      <td class="hide-sm used">${amt > 0 && isFinite(k.used) ? `<span class="mini" aria-hidden="true">${gauge(k.used, 5)}</span><span class="num lv-${k.level}">${k.level === 'over' ? 'Over' : Math.round(k.used * 100) + '%'}</span>` : '—'}</td>
+      <td class="r"><button class="btn btn-sm" data-i="${i}" ${k.level === 'over' ? 'disabled title="Over this market\'s limit with your collateral"' : ''}>Borrow</button></td></tr>`;
+  }).join('') : `<tr><td colspan="8" class="empty">No market can lend this amount. Try a smaller amount or another network.</td></tr>`;
+
+  document.querySelectorAll('button[data-i]').forEach(b => { if (busy) b.disabled = true; b.onclick = () => borrow(list[+b.dataset.i]); });
+  renderChainPicker();
+  const errs = Object.keys(data.errors || {}).map(k => `${k} unavailable`).join(', ');
+  renderLev(); window.renderLend?.(); window.renderHome?.(); window.renderPT?.(); window.renderFixed?.();
+  $('status').innerHTML = `Updated ${data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : '—'} · refreshes every minute` + (errs ? ` · <span class="lv-risky">${esc(errs)}</span>` : '');
+}
+
+// USDC/USDT toggle drives the hidden #asset select
+document.querySelectorAll('#borrow .seg button').forEach(b => b.onclick = () => {
+  $('asset').value = b.dataset.v;
+  document.querySelectorAll('#borrow .seg button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+  render();
+});
+
+// Network picker: drives the hidden #chain select; lists each network's cheapest rate for this amount, cheapest first
+function renderChainPicker() {
+  const sel = $('chain'), want = $('asset').value, amt = +$('amount').value || 0;
+  const cheapest = id => {
+    const rs = data.rates.filter(r => (want === 'USDT' ? isUsdt(r.asset.symbol) : r.asset.symbol === want) && (!id || String(r.chainId) === id) && (r.liquidityUsd == null || r.liquidityUsd >= amt));
+    return rs.length ? Math.min(...rs.map(r => r.apy)) : null;
+  };
+  const opts = [...sel.options].map(o => ({ v: o.value, t: o.text, rate: cheapest(o.value) }));
+  const all = opts.shift(), rest = opts.sort((a, b) => (a.rate ?? 9) - (b.rate ?? 9));
+  const cur = [all, ...rest].find(o => o.v === sel.value) || all;
+  $('chainLabel').textContent = cur.t;
+  $('chainMeta').textContent = cur.rate != null ? (cur.v ? 'from ' : 'cheapest ') + pct(cur.rate) : 'no market';
+  const item = o => `<button type="button" role="option" data-v="${esc(o.v)}" aria-selected="${o.v === sel.value}"${o.rate == null ? ' class="na"' : ''}><span>${esc(o.t)}</span><span class="num">${o.rate != null ? pct(o.rate) : 'none'}</span></button>`;
+  $('chainList').innerHTML = item(all) + '<div class="sep"></div>' + rest.map(item).join('');
+}
+const dd = $('chainDD'), ddBtn = dd.querySelector('.dd-btn');
+const ddOpen = open => { dd.classList.toggle('open', open); $('chainList').hidden = !open; ddBtn.setAttribute('aria-expanded', open); if (open) $('chainList').querySelector('[aria-selected=true]')?.focus(); };
+ddBtn.onclick = () => ddOpen($('chainList').hidden);
+$('chainList').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; $('chain').value = b.dataset.v; ddOpen(false); ddBtn.focus(); render(); };
+document.addEventListener('click', e => { if (!dd.contains(e.target)) ddOpen(false); });
+document.addEventListener('keydown', e => {
+  if (dd.classList.contains('open') && e.key === 'Escape') { ddOpen(false); ddBtn.focus(); }
+  if (dd.classList.contains('open') && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    const items = [...$('chainList').querySelectorAll('[data-v]')], i = items.indexOf(document.activeElement);
+    items[Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus(); e.preventDefault();
+  }
+});
+
+async function load() {
+  try {
+    data = await (await fetch('/api/rates')).json();
+    if (FORK) { data.rates = data.rates.filter(r => r.chainId === 1); data.lend = (data.lend || []).filter(r => r.chainId === 1); data.pt = (data.pt || []).filter(r => r.chainId === 1); data.fixed = (data.fixed || []).filter(r => r.chainId === 1); } // the fork only copies Ethereum
+    const sel = $('chain'), cur = sel.value;
+    const chains = [...new Map(data.rates.map(r => [r.chainId, r.chain])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    sel.innerHTML = '<option value="">All networks</option>' + chains.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
+    sel.value = cur;
+    render();
+  } catch (e) { $('status').innerHTML = `<span class="lv-over">Can't reach the rates server: ${esc(e.message)}</span>`; }
+}
+
+// ---------- wallet ----------
+const MAX = ethers.MaxUint256, INT_MIN = -(2n ** 255n); // "repay/withdraw everything" sentinels (Aave/Spark, Fluid)
+const ERC20 = ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)',
+  'function approve(address,uint256) returns (bool)', 'function deposit() payable', 'function withdraw(uint256)'];
+const POOL = ['function supply(address,uint256,address,uint16)', 'function borrow(address,uint256,uint256,uint16,address)',
+  'function repay(address,uint256,uint256,address) returns (uint256)', 'function withdraw(address,uint256,address) returns (uint256)',
+  'function getUserAccountData(address) view returns (uint256 totalCollateralBase,uint256 totalDebtBase,uint256,uint256,uint256,uint256 healthFactor)',
+  'function getReserveData(address) view returns ((uint256,uint128,uint128,uint128,uint128,uint128,uint40,uint16,address aToken,address,address variableDebtToken,address,uint128,uint128,uint128))'];
+const MP = '(address loanToken,address collateralToken,address oracle,address irm,uint256 lltv)';
+const MORPHO = [`function supplyCollateral(${MP},uint256,address,bytes)`, `function borrow(${MP},uint256,uint256,address,address) returns (uint256,uint256)`,
+  `function repay(${MP},uint256,uint256,address,bytes) returns (uint256,uint256)`, `function withdrawCollateral(${MP},uint256,address,address)`,
+  'function position(bytes32,address) view returns (uint256 supplyShares,uint128 borrowShares,uint128 collateral)',
+  'function market(bytes32) view returns (uint128,uint128,uint128 totalBorrowAssets,uint128 totalBorrowShares,uint128,uint128)'];
+const FLUID_VAULT = ['function operate(uint256,int256,int256,address) payable returns (uint256,int256,int256)'];
+// only the leading UserPosition struct is decoded; the trailing vault data is ignored
+const FLUID_RESOLVER = ['function positionsNftIdOfUser(address) view returns (uint256[])', 'function vaultByNftId(uint256) view returns (address)',
+  'function positionByNftId(uint256) view returns ((uint256 nftId,address owner,bool isLiquidated,bool isSupplyPosition,int256 tick,uint256 tickId,uint256 beforeSupply,uint256 beforeBorrow,uint256 beforeDustBorrow,uint256 supply,uint256 borrow,uint256 dustBorrow))'];
+const fluidResolver = chainId => chainId === 1 ? '0x6943Ed9E53e3713Bf24a92016984254311772F1A' : '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC';
+const morphoId = mp => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(['address', 'address', 'address', 'address', 'uint256'], [mp.loanToken, mp.collateralToken, mp.oracle, mp.irm, mp.lltv]));
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 56: 'BSC', 137: 'Polygon', 143: 'Monad', 196: 'X Layer', 999: 'HyperEVM', 5000: 'Mantle', 5042: 'Arc',
+  8453: 'Base', 9745: 'Plasma', 42161: 'Arbitrum', 42220: 'Celo', 43114: 'Avalanche', 57073: 'Ink', 59144: 'Linea' };
+const chainLabel = id => CHAINS[id] || 'chain ' + id;
+
+async function signer() {
+  if (!window.ethereum) throw new Error('No wallet found. Install MetaMask or Rabby.');
+  return new ethers.BrowserProvider(window.ethereum).getSigner();
+}
+async function connect() {
+  try { if (FORK) await switchChain(1); // fork mode: put the wallet on Anvil Fork right away
+    account = await (await signer()).getAddress(); $('connect').textContent = account.slice(0, 6) + '…' + account.slice(-4); $('connect').classList.add('connected'); $('connect').title = 'Click to disconnect'; window.renderHome?.(); window.renderSwap?.(); await loadPositions(); }
+  catch (e) { log(e.shortMessage || e.message, 'bad'); }
+}
+// Click again while connected = disconnect. revokePermissions (MetaMask/Rabby) stops the auto-reconnect on reload.
+async function disconnect() {
+  try { await window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }); } catch {}
+  account = null; positions = []; $('connect').textContent = 'Connect wallet'; $('connect').classList.remove('connected');
+  $('walletChain').hidden = true; renderPositions(); window.renderHome?.(); log('Wallet disconnected.');
+}
+$('connect').onclick = () => account ? disconnect() : connect();
+$('refreshPos').onclick = loadPositions;
+window.ethereum?.on?.('chainChanged', () => account && loadPositions());
+window.ethereum?.on?.('accountsChanged', a => { account = a[0] || null; account ? connect() : loadPositions(); });
+
+// ?fork: local anvil fork of Ethereum on chain 31337, added to the wallet as its own network
+// (MetaMask won't keep a custom RPC on its built-in Ethereum network). Page treats 31337 as Ethereum.
+const FORK = new URLSearchParams(location.search).has('fork') ? 31337 : 0;
+async function switchChain(id) {
+  if (FORK && id === 1) id = FORK;
+  const hex = '0x' + id.toString(16);
+  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
+  catch (e) {
+    if (id === FORK) return window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: hex, chainName: 'Anvil Fork',
+      rpcUrls: ['http://127.0.0.1:8545'], nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 } }] }); // adds + switches
+    throw new Error(`Switch your wallet to chain ${id} (add it to your wallet first if missing).`); }
+}
+
+// ---------- one confirmation per action (EIP-5792 wallet_sendCalls) ----------
+// Wallets with smart-account batching (MetaMask smart account, Coinbase, Rabby…) run every step atomically
+// after one confirmation; other wallets fall back to one confirmation per step via send().
+let batch = null;
+async function openBatch() {
+  batch = null;
+  try {
+    const chain = await window.ethereum.request({ method: 'eth_chainId' });
+    const c = (await window.ethereum.request({ method: 'wallet_getCapabilities', params: [account, [chain]] }))?.[chain] || {};
+    if (['supported', 'ready'].includes(c.atomic?.status) || c.atomicBatch?.supported) batch = [];
+  } catch {} // wallet doesn't speak EIP-5792
+  log(batch ? 'Your wallet can do this in one confirmation.' : 'Your wallet confirms each step separately.');
+}
+async function flushBatch(what) {
+  const calls = batch; batch = null;
+  if (!calls?.length) return;
+  const chainId = await window.ethereum.request({ method: 'eth_chainId' });
+  log(`${what}: ${calls.map(c => c.label).join(' → ')}. Confirm once in wallet…`);
+  const res = await window.ethereum.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId, from: account, atomicRequired: true,
+    calls: calls.map(c => ({ to: c.to, data: c.data, value: ethers.toQuantity(c.value) })) }] });
+  const id = typeof res === 'string' ? res : res.id;
+  for (;;) { // status: 100 pending, 200 confirmed, 4xx/5xx/6xx failed (older wallets: 'PENDING' / 'CONFIRMED')
+    await new Promise(r => setTimeout(r, 1500));
+    const st = await window.ethereum.request({ method: 'wallet_getCallsStatus', params: [id] });
+    const failed = st.status >= 400 || st.status === 'FAILED' || st.receipts?.some(r => r.status === '0x0');
+    if (failed) throw new Error(`${what} reverted. Nothing was changed (all steps run together or not at all).`);
+    if (st.status === 200 || st.status === 'CONFIRMED') { log(`${what}: confirmed ✓ ${st.receipts?.[0]?.transactionHash || ''}`, 'ok'); return st.receipts?.at(-1)?.transactionHash; }
+  }
+}
+
+// Gas = estimate +30% +60k. Estimates run at the previous block's timestamp, so they skip interest accrual
+// (Morpho skips it when 0s elapsed; the mined tx then pays ~30k more for the IRM call). Seen OOG on Spark borrow
+// and Morpho withdrawCollateral on a fork. Unused gas is refunded, so the extra only costs headroom.
+const send = (label, c, fn, args, value = 0n) => sendTx(label, c.runner, { to: c.target, data: c.interface.encodeFunctionData(fn, args), value });
+// raw calldata (aggregator swaps) and contract calls share this path
+async function sendTx(label, s, tx) {
+  if (batch) return void batch.push({ label, ...tx });
+  let gasLimit;
+  try { gasLimit = (await s.estimateGas(tx)) * 13n / 10n + 60_000n; }
+  catch (e) { // wallets report "insufficient funds" during estimation as a bare "missing revert data"
+    const bal = await s.provider.getBalance(await s.getAddress());
+    if (bal <= tx.value) throw new Error(`${label}: not enough ETH. Wallet has ${(+ethers.formatEther(bal)).toFixed(4)} ETH, needs ${ethers.formatEther(tx.value)} + gas.`);
+    throw new Error(`${label} would fail: ${e.reason || e.shortMessage || e.message}`);
+  }
+  log(`${label}: confirm in wallet…`); const t = await s.sendTransaction({ ...tx, gasLimit }); log(`${label}: sent ${t.hash}`); await t.wait(); log(`${label}: confirmed ✓`, 'ok');
+  return t.hash;
+}
+// USDT (Ethereum) rejects changing a non-zero allowance, so reset to 0 first
+async function approve(t, spender, amt, sym) {
+  const cur = await t.allowance(await t.runner.getAddress(), spender);
+  if (cur >= amt) return;
+  if (cur > 0n) await send(`Reset ${sym} approval`, t, 'approve', [spender, 0n]);
+  await send(`Approve ${sym}`, t, 'approve', [spender, amt]);
+}
+
+// Make sure `me` holds `amt` of the ERC20 collateral and has approved `spender` for `approveAmt`. Wraps ETH->WETH for the shortfall when possible.
+async function ensureCollateral(s, r, amt, spender, approveAmt = amt) {
+  const me = await s.getAddress(), t = new ethers.Contract(r.collateral.address, ERC20, s);
+  const bal = await t.balanceOf(me);
+  if (bal < amt) {
+    if (!ETH_GAS.has(r.chainId)) throw new Error(`Need ${ethers.formatEther(amt - bal)} more ${r.collateral.symbol} on ${r.chain} (gas token isn't ETH, can't wrap).`);
+    await send(`Wrap ${ethers.formatEther(amt - bal)} ETH`, t, 'deposit', [], amt - bal);
+  }
+  await approve(t, spender, approveAmt, r.collateral.symbol);
+}
+// Undo the wrap: WETH -> ETH, on chains where ETH is the gas token
+async function unwrap(s, r, amt) {
+  if (!ETH_GAS.has(r.chainId) || same(r.collateral.address, NATIVE) || amt === 0n) return;
+  await send(`Unwrap ${ethers.formatEther(amt)} WETH to ETH`, new ethers.Contract(r.collateral.address, ERC20, s), 'withdraw', [amt]);
+}
+
+async function borrow(r) {
+  const amount = $('amount').value, col = $('collateral').value;
+  if (!(+amount > 0) || !(+col > 0)) return log('Enter a borrow amount and ETH collateral.', 'bad');
+  const l = yourLtv(r);
+  if (l > r.ltv) return log(`LTV ${pct(l)} exceeds ${r.protocol}'s limit ${pct(r.ltv)}. Add collateral or borrow less.`, 'bad');
+  if (l > r.ltv * SAFE && !confirm(`LTV ${pct(l)} is close to the ${pct(r.ltv)} limit, liquidation risk is high. Continue?`)) return;
+
+  busy = true; render(); renderPositions();
+  try {
+    await switchChain(r.chainId);
+    const s = await signer(), me = await s.getAddress();
+    const colAmt = ethers.parseUnits(col, r.collateral.decimals), debt = ethers.parseUnits(amount, r.asset.decimals);    log(`Borrowing ${amount} ${r.asset.symbol} on ${r.protocol} (${r.chain}) against ${col} ${r.collateral.symbol}`);
+    await openBatch();
+
+    if (r.tx.kind === 'aave') { // Aave + Spark share the v3 Pool interface
+      const pool = new ethers.Contract(r.tx.pool, POOL, s);
+      await ensureCollateral(s, r, colAmt, r.tx.pool);
+      await send('Supply collateral', pool, 'supply', [r.collateral.address, colAmt, me, 0]);
+      await send(`Borrow ${r.asset.symbol}`, pool, 'borrow', [r.asset.address, debt, 2, 0, me]);
+    } else if (r.tx.kind === 'morpho') {
+      const m = new ethers.Contract(r.tx.morpho, MORPHO, s);
+      await ensureCollateral(s, r, colAmt, r.tx.morpho);
+      await send('Supply collateral', m, 'supplyCollateral', [r.tx.marketParams, colAmt, me, '0x']);
+      await send(`Borrow ${r.asset.symbol}`, m, 'borrow', [r.tx.marketParams, debt, 0, me, me]);
+    } else if (r.tx.kind === 'fluid') { // one tx: nftId 0 opens a new position
+      const v = new ethers.Contract(r.tx.vault, FLUID_VAULT, s);
+      const native = same(r.collateral.address, NATIVE);
+      if (!native) await ensureCollateral(s, r, colAmt, r.tx.vault);
+      await send('Deposit + borrow', v, 'operate', [0, colAmt, debt, me], native ? colAmt : 0n);
+    }
+    await flushBatch('Borrow');
+    busy = false; log(`Done. ${amount} ${r.asset.symbol} is in your wallet.`, 'ok'); showTab('positions');
+  } catch (e) { batch = null; busy = false; log(e.shortMessage || e.reason || e.message, 'bad'); }
+  busy = false; render(); await loadPositions();
+}
+
+// ---------- positions (wallet's current chain, markets this page lists) ----------
+// ponytail: only scans the chain the wallet is on; scan every chain via public RPCs if users lose track of positions
+// Loans (with their collateral) for `me` on one chain. p: any ethers provider for that chain, so the
+// wallet's own network (My loans) and the public-RPC scan of every chain (Home) share this.
+async function scanLoans(p, chainId, me) {
+  const rows = data.rates.filter(r => r.chainId === chainId), found = [];
+  const bal = addr => new ethers.Contract(addr, ERC20, p).balanceOf(me);
+  // Aave / Spark: one entry per (pool, borrowed asset); collateral is shared across the pool
+  await Promise.all([...new Set(rows.filter(r => r.tx.kind === 'aave').map(r => r.tx.pool))].map(async addr => {
+    const pool = new ethers.Contract(addr, POOL, p), acct = await pool.getUserAccountData(me);
+    if (acct.totalCollateralBase === 0n && acct.totalDebtBase === 0n) return;
+    const pr = rows.filter(r => r.tx.pool === addr);
+    const col = await bal((await pool.getReserveData(pr[0].collateral.address)).aToken);
+    const owed = (await Promise.all(pr.map(async r => ({ r, col, debt: await bal((await pool.getReserveData(r.asset.address)).variableDebtToken) })))).filter(x => x.debt > 0n);
+    if (owed.length) found.push(...owed); else if (col > 0n) found.push({ r: pr[0], debt: 0n, col });
+  }));
+  // Morpho: one position per market
+  await Promise.all(rows.filter(r => r.tx.kind === 'morpho').map(async r => {
+    const m = new ethers.Contract(r.tx.morpho, MORPHO, p), id = morphoId(r.tx.marketParams);
+    const pos = await m.position(id, me);
+    if (pos.borrowShares === 0n && pos.collateral === 0n) return;
+    const mk = await m.market(id); // shares -> assets, rounded up, with Morpho's virtual shares
+    const debt = (pos.borrowShares * (mk.totalBorrowAssets + 1n) + mk.totalBorrowShares + 10n ** 6n - 1n) / (mk.totalBorrowShares + 10n ** 6n);
+    found.push({ r, debt, col: pos.collateral, shares: pos.borrowShares });
+  }));
+  // Fluid: every position is an NFT
+  if (rows.some(r => r.tx.kind === 'fluid')) {
+    const res = new ethers.Contract(fluidResolver(chainId), FLUID_RESOLVER, p);
+    await Promise.all((await res.positionsNftIdOfUser(me)).map(async nft => {
+      const vault = await res.vaultByNftId(nft), r = rows.find(r => r.tx.kind === 'fluid' && same(r.tx.vault, vault));
+      if (!r) return; // a Fluid vault this page doesn't list
+      const pos = await res.positionByNftId(nft);
+      if (pos.supply > 0n || pos.borrow > 0n) found.push({ r, debt: pos.borrow, col: pos.supply, nft });
+    }));
+  }
+  return found;
+}
+
+async function loadPositions() {
+  if (!account) { positions = []; return renderPositions(); }
+  try {
+    const p = new ethers.BrowserProvider(window.ethereum), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    walletChainId = chainId;
+    const chainName = chainLabel(chainId);
+    $('posChain').textContent = `on ${chainName}`; $('walletChain').textContent = chainName; $('walletChain').hidden = false;
+    positions = await scanLoans(p, chainId, account);
+    await Promise.all([window.loadDeposits?.(), window.loadPT?.()]); window.homeDirty?.();
+  } catch (e) { log('Could not load positions: ' + (e.shortMessage || e.message), 'bad'); }
+  renderPositions();
+}
+
+function renderPositions() {
+  const fmt = (v, d, max) => (+ethers.formatUnits(v, d)).toLocaleString(undefined, { maximumFractionDigits: max });
+  $('positions').innerHTML = !account
+    ? '<p class="empty">Connect your wallet to see the loans you opened and repay them. <button class="link" onclick="connect()">Connect wallet</button></p>'
+    : !positions.length
+    ? '<p class="empty">No open loans on this network. Opened one elsewhere? Switch network in your wallet.</p>'
+    : positions.map((e, i) => `<div class="loan">
+        <div><b>${esc(e.r.protocol)}</b><small>${esc(e.r.chain)} · ${esc(e.r.market)}${e.nft ? ' · #' + e.nft : ''}</small></div>
+        <div><small>You owe</small><b class="num">${fmt(e.debt, e.r.asset.decimals, 4)} ${esc(e.r.asset.symbol)}</b></div>
+        <div><small>Collateral</small><b class="num">${fmt(e.col, e.r.collateral.decimals, 5)} ${esc(e.r.collateral.symbol)}</b></div>
+        <button class="btn btn-sm" data-p="${i}" ${busy ? 'disabled' : ''}>${e.debt > 0n ? 'Repay & get ETH back' : 'Withdraw ETH'}</button></div>`).join('');
+  document.querySelectorAll('button[data-p]').forEach(b => b.onclick = () => closePosition(positions[+b.dataset.p]));
+  renderLev();
+}
+
+// Undo a borrow: repay the full debt (incl. interest), withdraw all collateral, unwrap WETH back to ETH.
+async function closePosition(e) {
+  const { r } = e;
+  busy = true; render(); renderPositions();
+  try {
+    await switchChain(r.chainId);
+    const s = await signer(), me = await s.getAddress(), debtTok = new ethers.Contract(r.asset.address, ERC20, s);
+    if (e.debt > 0n) {
+      const have = await debtTok.balanceOf(me);
+      if (have < e.debt) throw new Error(`You owe ${ethers.formatUnits(e.debt, r.asset.decimals)} ${r.asset.symbol} (incl. interest) but hold ${ethers.formatUnits(have, r.asset.decimals)}. Top up ${ethers.formatUnits(e.debt - have, r.asset.decimals)} ${r.asset.symbol} first.`);
+    }
+    const allow = e.debt + e.debt / 1000n + 1n; // 0.1% headroom for interest accrued until the tx lands
+    log(`Closing ${r.protocol} position on ${r.chain}`);
+    await openBatch();
+
+    if (r.tx.kind === 'aave') {
+      const pool = new ethers.Contract(r.tx.pool, POOL, s);
+      // Other debt in this pool (base = USD, 8 decimals; ours are $1 stables) means withdrawing would fail, so only repay.
+      const thisDebt = e.debt * 10n ** 8n / 10n ** BigInt(r.asset.decimals), totalDebt = (await pool.getUserAccountData(me)).totalDebtBase;
+      const otherDebt = totalDebt > thisDebt + thisDebt / 50n + 10n ** 6n;
+      if (e.debt > 0n) { await approve(debtTok, r.tx.pool, allow, r.asset.symbol); await send(`Repay ${r.asset.symbol}`, pool, 'repay', [r.asset.address, MAX, 2, me]); }
+      if (otherDebt) log('Collateral left in place: you still owe other assets in this pool. Close those first.', 'warn');
+      else if (e.col > 0n) { await send(`Withdraw ${r.collateral.symbol}`, pool, 'withdraw', [r.collateral.address, MAX, me]); await unwrap(s, r, e.col); }
+    } else if (r.tx.kind === 'morpho') {
+      const m = new ethers.Contract(r.tx.morpho, MORPHO, s);
+      if (e.shares > 0n) { await approve(debtTok, r.tx.morpho, allow, r.asset.symbol); await send(`Repay ${r.asset.symbol}`, m, 'repay', [r.tx.marketParams, 0n, e.shares, me, '0x']); }
+      if (e.col > 0n) { await send(`Withdraw ${r.collateral.symbol}`, m, 'withdrawCollateral', [r.tx.marketParams, e.col, me, me]); await unwrap(s, r, e.col); }
+    } else if (r.tx.kind === 'fluid') {
+      if (e.debt > 0n) await approve(debtTok, r.tx.vault, allow, r.asset.symbol);
+      await send('Repay + withdraw', new ethers.Contract(r.tx.vault, FLUID_VAULT, s), 'operate', [e.nft, e.col > 0n ? INT_MIN : 0n, e.debt > 0n ? INT_MIN : 0n, me]);
+      await unwrap(s, r, e.col);
+    }
+    await flushBatch('Close');
+    busy = false; log('Position closed. Collateral is back in your wallet.', 'ok');
+  } catch (err) { batch = null; busy = false; log(err.shortMessage || err.reason || err.message, 'bad'); }
+  busy = false; render(); await loadPositions();
+}
+
+// ---------- leverage: lev.js plans the loops, KyberSwap's keyless API prices each swap ----------
+// A fork freezes pool state while prop-AMMs reprice every block from off-chain feeds, so they revert there; fork mode sticks to classic AMMs.
+const FORK_SOURCES = '&includedSources=uniswapv3,uniswap,uniswap-v4,curve';
+const KYBER = { 1: 'ethereum', 10: 'optimism', 56: 'bsc', 137: 'polygon', 143: 'monad', 8453: 'base', 9745: 'plasma', 42161: 'arbitrum', 59144: 'linea' };
+// Kyber allows 20 requests / 10 s per IP and a big plan needs 2 per swap. Over-limit replies carry no CORS headers,
+// so the browser only sees "Failed to fetch": back off and retry, waiting out the 10 s window if needed.
+async function kyberFetch(url, opts) {
+  for (let i = 0; ; i++) {
+    try { const r = await fetch(url, opts); if (r.status !== 429) return r.json(); } catch {}
+    if (i === 4) throw new Error('The swap service (KyberSwap) is busy. Wait ten seconds and try again.');
+    if (i === 1) log('Swap service is rate-limiting, waiting a few seconds…');
+    await new Promise(r => setTimeout(r, [1000, 3000, 6000, 10000][i]));
+  }
+}
+async function kyberQuote(chainId, tokenIn, tokenOut, amountIn, me) {
+  const base = `https://aggregator-api.kyberswap.com/${KYBER[chainId]}/api/v1`, h = { 'x-client-id': 'vess' };
+  // no RFQ sources: market-maker quotes expire in seconds, and a user may take longer than that to confirm
+  const q = await kyberFetch(`${base}/routes?tokenIn=${tokenIn}&tokenOut=${tokenOut}&amountIn=${amountIn}&excludeRFQSources=true${FORK ? FORK_SOURCES : ''}`, { headers: h });
+  if (!q.data?.routeSummary) throw new Error(`No swap route: ${q.message || 'unknown error'}`);
+  const b = await kyberFetch(`${base}/route/build`, { method: 'POST', headers: { ...h, 'content-type': 'application/json' },
+    body: JSON.stringify({ routeSummary: q.data.routeSummary, sender: me, recipient: me, slippageTolerance: LEV.SLIP_BPS }) });
+  if (!b.data?.data) throw new Error(`Swap couldn't be built: ${b.message || 'unknown error'}`);
+  // 1 bp under Kyber's own floor, so what we supply/repay is always covered by what the swap guarantees
+  return { router: b.data.routerAddress, data: b.data.data, amountIn: BigInt(amountIn), min: BigInt(b.data.amountOut) * BigInt(1e4 - LEV.SLIP_BPS - 1) / 10000n };
+}
+
+// Fluid is left out: its positions are NFTs whose id isn't known before the batch runs.
+const levOk = r => (r.tx.kind === 'aave' || r.tx.kind === 'morpho') && KYBER[r.chainId] && (r.liquidityUsd == null || r.liquidityUsd >= 1000);
+const mkey = r => [r.chainId, r.tx.kind === 'morpho' ? morphoId(r.tx.marketParams) : r.tx.pool, r.asset.address].join(':').toLowerCase();
+const netAt = (r, L) => (r.colApy || 0) * L - r.apy * (L - 1);
+const lx = L => isFinite(L) ? L.toFixed(2) + '×' : '—';
+const eth = x => (+x).toLocaleString(undefined, { maximumFractionDigits: x < 10 ? 4 : 2 });
+let lev = { key: null, L: 2, tab: 'adjust', seq: 0 }, walletChainId = null;
+
+const levMarkets = () => data.rates.filter(levOk).sort((a, b) => netAt(b, lev.L) - netAt(a, lev.L));
+const levMarket = () => { const ms = levMarkets(); return ms.find(r => mkey(r) === lev.key) || ms.find(r => r.liquidityUsd == null || r.liquidityUsd > 1e5) || ms[0]; };
+const levPos = r => r && positions.find(e => mkey(e.r) === mkey(r) && (e.col > 0n || e.debt > 0n));
+const posState = (r, e) => ({ col: e ? +ethers.formatUnits(e.col, r.collateral.decimals) : 0, debt: e ? +ethers.formatUnits(e.debt, r.asset.decimals) : 0 });
+const statsOf = (r, s) => levStats({ ...s, P: data.ethUsd, lt: r.lt || r.ltv, colApy: r.colApy || 0, apy: r.apy });
+const estSwap = (d, x) => d === 'buy' ? x / data.ethUsd * (1 - LEV.SLIP_BPS / 1e4) : x * data.ethUsd * (1 - LEV.SLIP_BPS / 1e4);
+const levelOf = used => used > 1 ? 'over' : used > SAFE ? 'risky' : used > 0.6 ? 'ok' : 'safe';
+
+async function renderLev() {
+  if (document.body.dataset.view !== 'lev' || !data.ethUsd) return;
+  const seq = ++lev.seq, r = levMarket(), ms = levMarkets();
+  $('levStatMkts').textContent = ms.length || '—';
+  $('levStatNet').textContent = ms.length ? pct(Math.max(...ms.map(m => netAt(m, 2)))) : '—';
+  $('levStatMax').textContent = ms.length ? lx(Math.max(...ms.map(m => maxLeverage(m.ltv)))) : '—';
+  if (!r) { $('levOv').innerHTML = '<p class="ov-empty empty" style="padding:24px">No leverage markets right now.</p>'; return; }
+  lev.key = mkey(r);
+  const e = levPos(r), has = !!e, cur = posState(r, e), cs = statsOf(r, cur), maxL = maxLeverage(r.ltv);
+  const mode = !has ? 'open' : lev.tab;
+
+  // slider: open starts at 1.1×, adjust can go down to 1× (repays all debt, keeps the ETH)
+  const sl = $('levL'); sl.min = has ? 1 : 1.1; sl.max = Math.floor(maxL * 20) / 20;
+  lev.L = Math.min(Math.max(lev.L, +sl.min), +sl.max); sl.value = lev.L;
+  sl.style.setProperty('--p', ((lev.L - sl.min) / (sl.max - sl.min) * 100) + '%');
+  $('levLx').textContent = lx(lev.L);
+  $('levChips').innerHTML = [...new Set([has ? 1 : 1.5, 2, 2.5, 3].filter(x => x <= +sl.max).concat(+sl.max))].map(x =>
+    `<button type="button" data-l="${x}" class="${Math.abs(x - lev.L) < 1e-9 ? 'on' : ''}">${x === +sl.max ? 'Max' : x === 1 ? 'No debt' : x + '×'}</button>`).join('');
+
+  // preview: the same planner the transaction uses, with estimated swap prices
+  const dep = mode === 'open' ? +$('levDep').value || 0 : 0, s0 = { col: cur.col + dep, debt: cur.debt };
+  let plan = null, err = '';
+  try {
+    if (mode === 'close') plan = has ? await planLegs({ ...s0, P: data.ethUsd, ltv: r.ltv, target: 0, close: true }, estSwap) : null;
+    else if (s0.col > 0) plan = await planLegs({ ...s0, P: data.ethUsd, ltv: r.ltv, target: targetDebt(s0.col, s0.debt, data.ethUsd, lev.L) }, estSwap);
+  } catch (x) { err = x.message; }
+  if (seq !== lev.seq) return; // a newer render started while this one awaited
+  const nx = plan ? { col: mode === 'close' ? 0 : plan.col, debt: plan.debt } : s0, ns = statsOf(r, nx), changed = plan && plan.legs.length;
+  const arrow = (a, b, f) => !changed || !has || f(a) === f(b) ? f(b) : `${f(a)} <span class="to">→ ${f(b)}</span>`;
+
+  // overview (DeFi Saver-style: limit gauge, supplied/borrowed bars, facts)
+  const show = has || changed ? ns : cs, scale = Math.max(cs.value, ns.value) || 1, lv = levelOf(show.used);
+  $('levOv').innerHTML = `
+    <div class="panel-h"><h2>${has ? 'Your position' : 'Position preview'} <span class="muted">· ${esc(r.protocol)} · ${esc(r.chain)} · ${esc(r.asset.symbol)}</span></h2>${has ? `<span class="lev-badge">${lx(cs.lev)}</span>` : ''}</div>
+    <div class="ov"><div class="ov-l">
+      <div class="ov-ratio"><span>Liquidation limit used</span><b class="num lv-${lv}">${Math.round(show.used * 100)}%</b>${changed && has ? `<span class="to">was ${Math.round(cs.used * 100)}%</span>` : ''}</div>
+      <div class="gauge" aria-hidden="true">${gauge(show.used, 28, true)}</div>
+      <div class="gauge-scale" aria-hidden="true"><span>Safe</span><span>80%</span><span>Limit</span></div>
+      <div class="ov-bar"><div class="hd"><span>Supplying</span><b class="num">${arrow(cs.value, ns.value, money)}</b></div>
+        <div class="bar"><i style="width:${ns.value / scale * 100}%"></i>${has && changed ? `<u style="left:${cs.value / scale * 100}%"></u>` : ''}</div>
+        <small>${eth(nx.col)} ${esc(r.collateral.symbol)} · earns ${pct(r.colApy || 0)}</small></div>
+      <div class="ov-bar"><div class="hd"><span>Borrowing</span><b class="num">${arrow(cur.debt, nx.debt, money)}</b></div>
+        <div class="bar debt"><i style="width:${nx.debt / scale * 100}%"></i>${has && changed ? `<u style="left:${cur.debt / scale * 100}%"></u>` : ''}</div>
+        <small>${Math.round(nx.debt).toLocaleString()} ${esc(r.asset.symbol)} · costs ${pct(r.apy)}</small></div>
+    </div>
+    <dl class="ov-facts">
+      <div><dt>Leverage</dt><dd>${arrow(cs.lev, ns.lev, x => x === Infinity || !nx.col && !cur.col ? '—' : lx(x))}</dd></div>
+      <div><dt>Liquidated if ETH hits</dt><dd class="lv-${lv}">${arrow(cs.liqPrice, ns.liqPrice, x => x ? money(x) : '—')}</dd></div>
+      <div><dt>ETH can fall</dt><dd>${arrow(cs.liqPrice, ns.liqPrice, x => x ? Math.max(0, Math.round((1 - x / data.ethUsd) * 100)) + '%' : '—')}</dd></div>
+      <div><dt>ETH exposure</dt><dd>${arrow(cur.col, nx.col, x => eth(x) + ' ETH')}</dd></div>
+      <div><dt>Your equity</dt><dd>${arrow(cs.equity, ns.equity, x => money(Math.max(0, x)))}</dd></div>
+      <div><dt>Net APY</dt><dd class="${show.netApy >= 0 ? 'pos' : 'neg'}">${arrow(cs.netApy, ns.netApy, x => (x >= 0 ? '+' : '') + pct(x))}</dd></div>
+      <div><dt>Left to borrow</dt><dd>${arrow(cs.value * r.ltv - cur.debt, ns.value * r.ltv - nx.debt, x => money(Math.max(0, x)))}</dd></div>
+    </dl></div>
+    ${account && walletChainId && walletChainId !== r.chainId ? `<p class="ov-note">Your wallet is on another network, so a position on ${esc(r.chain)} wouldn't show here yet. <button class="link" onclick="switchChain(${r.chainId}).then(loadPositions).catch(e => log(e.message, 'bad'))">Switch to ${esc(r.chain)}</button></p>`
+      : !account ? `<p class="ov-note">Connect your wallet to see and manage your position. <button class="link" onclick="connect()">Connect wallet</button></p>` : ''}`;
+
+  // ticket
+  $('levTabs').hidden = !has;
+  document.querySelectorAll('#levTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === lev.tab));
+  $('levTitle').textContent = has ? 'Manage' : 'Open position';
+  $('levMkt').innerHTML = `<span><b>${esc(r.protocol)} · ${esc(r.chain)}</b><small>${esc(r.market)} · ETH → ${esc(r.asset.symbol)}</small></span><span class="num">borrow ${pct(r.apy)}<br>ETH earns ${pct(r.colApy || 0)}</span>`;
+  $('levDepF').hidden = mode !== 'open'; $('levLF').hidden = mode === 'close';
+  $('levDepHint').textContent = dep ? `≈ ${money(dep * data.ethUsd)} at ${money(data.ethUsd)} per ETH` : 'How much ETH to put in.';
+  const n = plan?.legs.length || 0, up = plan?.legs[0]?.borrow != null;
+  $('levRoute').innerHTML = !n ? '' : up
+    ? `<b>Borrow ${esc(r.asset.symbol)}</b><i>→</i><b>Swap</b><i>→</i><b>Supply ETH</b><span class="x">×${n}</span>`
+    : `<b>Withdraw ETH</b><i>→</i><b>Swap</b><i>→</i><b>Repay ${esc(r.asset.symbol)}</b><span class="x">×${n}</span>`;
+  const moved = plan ? Math.abs(nx.debt - cur.debt) : 0, ethMoved = plan ? plan.legs.reduce((a, l) => a + (l.supply || l.withdraw || 0), 0) : 0;
+  $('levSum').innerHTML = mode === 'close' ? `
+      <div><dt>Repay</dt><dd class="num">${money(cur.debt)}</dd></div><div><dt>Sell for it</dt><dd class="num">≈ ${eth(ethMoved)} ETH</dd></div>
+      <div><dt>ETH back to you</dt><dd class="num">≈ ${eth(plan ? plan.col : 0)}</dd></div><div><dt>Swaps</dt><dd class="num">${n}</dd></div>`
+    : `<div><dt>${up || mode === 'open' ? 'You borrow' : 'You repay'}</dt><dd class="num">${money(moved)}</dd></div>
+       <div><dt>${up || mode === 'open' ? 'ETH bought' : 'ETH sold'}</dt><dd class="num">${eth(ethMoved)}</dd></div>
+       <div><dt>Liquidated if ETH hits</dt><dd class="num lv-${levelOf(ns.used)}">${ns.liqPrice ? money(ns.liqPrice) : '—'}</dd></div>
+       <div><dt>Net APY</dt><dd class="num ${ns.netApy >= 0 ? 'pos' : 'neg'}">${(ns.netApy >= 0 ? '+' : '') + pct(ns.netApy)}</dd></div>`;
+  const go = $('levGo'), noop = mode !== 'close' && !n && !(mode === 'open' && dep > 0);
+  go.className = 'cta' + (levelOf(ns.used) === 'risky' && mode !== 'close' ? ' warn' : '');
+  go.disabled = busy || !!err || noop || (mode === 'open' && !(dep > 0));
+  go.textContent = busy ? 'Waiting for your wallet…' : err ? err : mode === 'close' ? `Close and get ≈ ${eth(plan?.col || 0)} ETH back`
+    : mode === 'open' ? (dep > 0 ? `Open ${lx(lev.L)} long on ${r.protocol}` : 'Enter how much ETH to deposit')
+    : noop ? 'Move the slider to change leverage' : lev.L > cs.lev ? `Boost to ${lx(lev.L)}` : lev.L <= 1 ? 'Repay all debt' : `Reduce to ${lx(lev.L)}`;
+  $('levFine').textContent = `${n ? n + ' swap' + (n > 1 ? 's' : '') + ' via KyberSwap, max 0.5% slippage each. ' : ''}One confirmation in wallets that batch (MetaMask smart account, Coinbase, Rabby); others confirm each step.`;
+
+  // markets table
+  $('levCount').textContent = ms.length ? `· ${ms.length}` : '';
+  $('levNetTh').textContent = `Net APY at ${lx(lev.L)}`; $('levDropTh').textContent = `ETH can fall at ${lx(lev.L)}`;
+  $('levRows').innerHTML = ms.map((m, i) => { const L = Math.min(lev.L, maxLeverage(m.ltv)), net = netAt(m, L), drop = 1 - (L - 1) / L / (m.lt || m.ltv);
+    return `<tr class="${mkey(m) === lev.key ? 'sel' : ''}">
+      <td class="proto"><b>${esc(m.protocol)}</b><span><span class="show-sm">${esc(m.chain)} · </span><span class="hide-sm">${esc(m.market)} · </span>${esc(m.asset.symbol)}</span></td>
+      <td class="hide-sm">${esc(m.chain)}</td><td class="r num hide-sm hide-md">${pct(m.colApy || 0)}</td><td class="r num">${pct(m.apy)}</td>
+      <td class="r num hide-sm hide-md">${lx(maxLeverage(m.ltv))}</td><td class="r num ${net >= 0 ? 'pos' : 'neg'}"><b>${(net >= 0 ? '+' : '') + pct(net)}</b></td>
+      <td class="r num hide-sm hide-md">${Math.round(drop * 100)}%</td>
+      <td class="r"><button class="btn btn-sm" data-m="${i}">${mkey(m) === lev.key ? 'Selected' : 'Select'}</button></td></tr>`; }).join('');
+  document.querySelectorAll('button[data-m]').forEach(b => b.onclick = () => { lev.key = mkey(ms[+b.dataset.m]); lev.tab = 'adjust'; renderLev(); $("levGrid").scrollIntoView({ behavior: 'smooth' }); });
+  document.querySelectorAll('#levChips button').forEach(b => b.onclick = () => { lev.L = +b.dataset.l; renderLev(); });
+}
+$('levL').oninput = e => { lev.L = +e.target.value; renderLev(); };
+$('levDep').oninput = () => renderLev();
+$('levChange').onclick = $('levMkt').onclick = () => $('levMarketsP').scrollIntoView({ behavior: 'smooth' });
+document.querySelectorAll('#levTabs button').forEach(b => b.onclick = () => { lev.tab = b.dataset.t; renderLev(); });
+$('levGo').onclick = () => { const r = levMarket(); if (r) runLev(r, levPos(r) ? lev.tab : 'open'); };
+
+// mode: 'open' (deposit + lever up) | 'adjust' (to lev.L, either way) | 'close' (unwind fully, ETH back to the wallet)
+async function runLev(r, mode) {
+  const e = levPos(r), P = data.ethUsd;
+  busy = true; render(); renderPositions();
+  try {
+    if (!e && mode !== 'open') throw new Error(`No ${r.protocol} position on ${r.chain} to change.`);
+    await switchChain(r.chainId);
+    const s = await signer(), me = await s.getAddress(), cd = r.collateral.decimals, dd = r.asset.decimals;
+    const units = (x, d) => ethers.parseUnits(x.toFixed(d), d);
+    if (r.tx.kind === 'aave' && positions.filter(p => p.r.tx.pool === r.tx.pool && p.debt > 0n && mkey(p.r) !== mkey(r)).length)
+      throw new Error(`You also owe another asset in this ${r.protocol} market. Repay it in My loans first; leverage maths assumes one debt.`);
+    const dep = mode === 'open' ? ethers.parseUnits($('levDep').value || '0', cd) : 0n, cur = posState(r, e);
+    const s0 = { col: cur.col + +ethers.formatUnits(dep, cd), debt: cur.debt };
+    log(`Pricing swaps for ${r.protocol} on ${r.chain}…`);
+    const quotes = [];
+    const swap = async (dir, x) => {
+      const buy = dir === 'buy', q = await kyberQuote(r.chainId, buy ? r.asset.address : r.collateral.address, buy ? r.collateral.address : r.asset.address, units(x, buy ? dd : cd), me);
+      quotes.push(q); return +ethers.formatUnits(q.min, buy ? cd : dd);
+    };
+    const plan = await planLegs({ ...s0, P, ltv: r.ltv, target: mode === 'close' ? 0 : targetDebt(s0.col, s0.debt, P, lev.L), close: mode === 'close' }, swap);
+    const router = quotes[0]?.router;
+    if (quotes.some(q => !same(q.router, router))) throw new Error('Swap router changed between quotes. Try again.');
+    const pool = r.tx.kind === 'aave' ? new ethers.Contract(r.tx.pool, POOL, s) : null, m = pool ? null : new ethers.Contract(r.tx.morpho, MORPHO, s), mp = r.tx.marketParams;
+    const spender = pool ? r.tx.pool : r.tx.morpho, sum = f => quotes.reduce((a, q) => a + f(q), 0n), up = plan.legs[0]?.borrow != null;
+    const supply = (amt, label) => pool ? send(label, pool, 'supply', [r.collateral.address, amt, me, 0]) : send(label, m, 'supplyCollateral', [mp, amt, me, '0x']);
+    const swapTx = (q, label) => sendTx(label, s, { to: q.router, data: q.data, value: 0n });
+    const what = mode === 'open' ? `Open ${lx(lev.L)}` : mode === 'close' ? 'Close' : `Leverage to ${lx(lev.L)}`;
+    log(`${what}: ${plan.legs.length} swap${plan.legs.length === 1 ? '' : 's'} priced.`);
+
+    await openBatch();
+    if (dep > 0n || up) await ensureCollateral(s, r, dep, spender, dep + (up ? sum(q => q.min) : 0n));
+    if (dep > 0n) await supply(dep, `Supply ${ethers.formatUnits(dep, cd)} ETH`);
+    if (up) {
+      await approve(new ethers.Contract(r.asset.address, ERC20, s), router, sum(q => q.amountIn), r.asset.symbol);
+      for (const q of quotes) {
+        await (pool ? send(`Borrow ${r.asset.symbol}`, pool, 'borrow', [r.asset.address, q.amountIn, 2, 0, me]) : send(`Borrow ${r.asset.symbol}`, m, 'borrow', [mp, q.amountIn, 0, me, me]));
+        await swapTx(q, `Swap ${r.asset.symbol} → ETH`);
+        await supply(q.min, 'Supply ETH');
+      }
+    } else if (plan.legs.length) {
+      await approve(new ethers.Contract(r.collateral.address, ERC20, s), router, sum(q => q.amountIn), r.collateral.symbol);
+      await approve(new ethers.Contract(r.asset.address, ERC20, s), spender, sum(q => q.min), r.asset.symbol);
+      // Morpho repays by shares so the last leg can repay exactly what's left (asset repays would leave it unknown).
+      // Shares for a partial repay use 99.9% of the swap's floor, which absorbs interest accrued before the batch lands.
+      const mk = m && await m.market(morphoId(mp)); let sharesLeft = e?.shares ?? 0n;
+      const sharesFor = a => a * 999n / 1000n * (mk.totalBorrowShares + 10n ** 6n) / (mk.totalBorrowAssets + 1n);
+      for (const [i, q] of quotes.entries()) {
+        await (pool ? send('Withdraw ETH', pool, 'withdraw', [r.collateral.address, q.amountIn, me]) : send('Withdraw ETH', m, 'withdrawCollateral', [mp, q.amountIn, me, me]));
+        await swapTx(q, `Swap ETH → ${r.asset.symbol}`);
+        const all = plan.legs[i].repay === 'all';
+        const shares = m && (all ? sharesLeft : sharesFor(q.min)); if (m) sharesLeft -= shares;
+        await (pool ? send(all ? 'Repay all' : `Repay ${r.asset.symbol}`, pool, 'repay', [r.asset.address, all ? MAX : q.min, 2, me])
+          : send(all ? 'Repay all' : `Repay ${r.asset.symbol}`, m, 'repay', [mp, 0n, shares, me, '0x']));
+      }
+    }
+    if (mode === 'close') { // the rest of the collateral comes home as ETH
+      const left = e.col - sum(q => q.amountIn);
+      await (pool ? send('Withdraw the rest', pool, 'withdraw', [r.collateral.address, MAX, me]) : send('Withdraw the rest', m, 'withdrawCollateral', [mp, left, me, me]));
+      await unwrap(s, r, left);
+    }
+    await flushBatch(what);
+    busy = false; log(`${what} done.`, 'ok');
+  } catch (x) { batch = null; busy = false; log(x.shortMessage || x.reason || x.message, 'bad'); }
+  busy = false; render(); await loadPositions();
+}
+
+// views
+// Each section carries data-on="<views>"; the sidebar link's hash picks the view. Other hashes (#tab-positions…) keep the current view.
+const VIEWS = { '': 'home', '#home': 'home', '#borrow': 'borrow', '#lend': 'lend', '#leverage': 'lev', '#perps': 'perps', '#swap': 'swap', '#pt': 'pt', '#fixed': 'fixed', '#options': 'options' }, TITLES = { options: 'Options', fixed: 'Fixed Rate', pt: 'PT Loop', swap: 'Swap & Bridge', home: 'Home', borrow: 'Borrow', lend: 'Lend', lev: 'Leverage', perps: 'Perps' };
+function setView() {
+  const v = VIEWS[location.hash] || document.body.dataset.view || 'home', changed = v !== document.body.dataset.view;
+  document.body.dataset.view = v; document.body.classList.remove('nav-open');
+  document.querySelectorAll('[data-on]').forEach(el => el.hidden = !el.dataset.on.split(' ').includes(v));
+  document.querySelectorAll('.side-nav a[data-view]').forEach(a => a.classList.toggle('on', a.dataset.view === v));
+  $('pageTitle').textContent = TITLES[v];
+  if (changed && VIEWS[location.hash] !== undefined) scrollTo(0, 0);
+  renderLev(); window.renderLend?.(); window.renderHome?.(); window.renderPerps?.(); window.renderSwap?.(); window.renderPT?.(); window.renderFixed?.(); window.renderOptions?.();
+}
+$('burger').onclick = () => document.body.classList.add('nav-open');
+$('scrim').onclick = () => document.body.classList.remove('nav-open');
+window.addEventListener('hashchange', setView); setView();
+
+['asset', 'amount', 'chain'].forEach(id => $(id).oninput = render);
+$('collateral').oninput = () => { colAuto = false; render(); };
+// poll only while the tab is visible; the CDN copy changes at most once a minute
+renderPositions();
+load().then(() => window.ethereum?.request({ method: 'eth_accounts' }).then(a => a[0] && connect()));
+setInterval(() => document.visibilityState === 'visible' && load(), 60_000);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && load());
+</script>
+<script src="lend.js"></script>
+<script src="home.js"></script>
+<script src="hl.js"></script>
+<script src="venues.js"></script>
+<script src="perps.js"></script>
+<script src="swap.js"></script>
+<script src="pt.js"></script>
+<script src="fixed.js"></script>
+<script src="optvenues.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

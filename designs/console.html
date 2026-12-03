@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simplX · stablecoin borrow rates</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#111214; --s1:#17181b; --s2:#1d1e22; --s3:#25272b; --line:#27292e; --line2:#34373d;
+    --fg:#e8e9eb; --dim:#8d9098; --faint:#5f626a;
+    --sig:#8ab4e8; --sig-soft:rgba(138,180,232,.09);
+    --amber:#e0a84a; --amber-soft:rgba(224,168,74,.1); --red:#ec6a5e; --red-soft:rgba(236,106,94,.1);
+    --mono:'Geist Mono', ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: light;
+      --bg:#f4f4f3; --s1:#ffffff; --s2:#f6f6f5; --s3:#ececea; --line:#e2e2df; --line2:#cfcfcb;
+      --fg:#17181a; --dim:#686b72; --faint:#9c9ea4;
+      --sig:#2b65a8; --sig-soft:rgba(43,101,168,.07);
+      --amber:#9a6200; --amber-soft:rgba(190,125,0,.09); --red:#c0392f; --red-soft:rgba(192,57,47,.08); }
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13.5px/1.45 Geist, sans-serif; -webkit-font-smoothing:antialiased; font-feature-settings:'ss01'; }
+  button, input, select { font:inherit; color:inherit; }
+  .mono, .num { font-family:var(--mono); font-variant-numeric:tabular-nums; font-feature-settings:'zero' 0; letter-spacing:-.01em; }
+  .dim { color:var(--dim); } .faint { color:var(--faint); }
+  .sig { color:var(--sig); } .amber { color:var(--amber); } .red { color:var(--red); }
+
+  button { cursor:pointer; border:1px solid var(--line2); background:var(--s2); border-radius:5px; padding:5px 10px; font-weight:500; font-size:13px; line-height:18px; white-space:nowrap; }
+  button:hover:not(:disabled) { background:var(--s3); }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--sig); outline-offset:1px; }
+  button:disabled { color:var(--faint); cursor:not-allowed; background:transparent; border-color:var(--line); }
+  .link { border:0; background:none; padding:0; color:var(--fg); text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--line2); }
+  .link:hover:not(:disabled) { background:none; text-decoration-color:var(--fg); }
+
+  /* top bar */
+  .topbar { height:48px; display:flex; align-items:center; gap:16px; padding:0 20px; border-bottom:1px solid var(--line); background:var(--s1); position:sticky; top:0; z-index:5; }
+  .mark { font-family:var(--mono); font-weight:600; font-size:14px; letter-spacing:-.02em; }
+  .mark b { font-weight:600; color:var(--sig); }
+  .topbar .sub { color:var(--dim); padding-left:16px; border-left:1px solid var(--line); }
+  #status { margin-left:auto; color:var(--dim); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #walletChain { font-family:var(--mono); font-size:12px; color:var(--dim); border:1px solid var(--line); border-radius:4px; padding:3px 7px; }
+  #connect.connected { font-family:var(--mono); font-size:12px; }
+
+  /* layout */
+  .app { display:grid; grid-template-columns:372px minmax(0,1fr); gap:16px; max-width:1360px; margin:0 auto; padding:16px 20px 40px; align-items:start; }
+  .pane { background:var(--s1); border:1px solid var(--line); border-radius:6px; }
+
+  /* order ticket */
+  .ticket { position:sticky; top:64px; }
+  .t-head { display:flex; align-items:baseline; justify-content:space-between; padding:12px 16px; border-bottom:1px solid var(--line); }
+  h1 { font-size:14px; font-weight:600; margin:0; }
+  .t-in { padding:14px 16px 16px; display:grid; gap:12px; }
+  .f > label, .f > .lbl { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); margin-bottom:5px; }
+  .box { display:flex; align-items:stretch; height:38px; background:var(--s2); border:1px solid var(--line2); border-radius:5px; }
+  .box:focus-within { border-color:var(--faint); }
+  .box input { flex:1; min-width:0; border:0; background:transparent; outline:0; padding:0 10px; font:500 16px var(--mono); font-variant-numeric:tabular-nums; }
+  .box select, .box .unit { border:0; border-left:1px solid var(--line2); background:transparent; padding:0 10px; font:500 13px var(--mono); color:var(--fg); display:flex; align-items:center; min-width:72px; }
+  .box select { cursor:pointer; outline-offset:-2px; }
+  .box .unit { color:var(--dim); justify-content:center; }
+  input[type=number]::-webkit-inner-spin-button { display:none; }
+  input[type=number] { -moz-appearance:textfield; }
+  select.plain { width:100%; height:34px; background:var(--s2); border:1px solid var(--line2); border-radius:5px; padding:0 8px; font-size:13px; }
+  #colHint { font-size:12px; color:var(--dim); margin-top:5px; min-height:17px; }
+  #colHint .num { color:var(--fg); }
+
+  /* quote */
+  #best { border-top:1px solid var(--line); background:var(--s2); border-radius:0 0 6px 6px; }
+  .q { padding:14px 16px 16px; display:grid; gap:14px; }
+  .q-top { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; }
+  .q-venue { font-weight:600; font-size:15px; }
+  .q-venue span { font-weight:400; color:var(--dim); }
+  .q-mkt { font-size:12px; color:var(--dim); margin-top:2px; }
+  .q-apy { font:500 30px/1 var(--mono); letter-spacing:-.03em; color:var(--sig); text-align:right; }
+  .q-apy small { display:block; font:400 11px var(--mono); letter-spacing:0; color:var(--dim); margin-top:5px; }
+  .kv { display:grid; grid-template-columns:1fr auto; margin:0; border-top:1px solid var(--line); }
+  .kv dt, .kv dd { margin:0; padding:6px 0; border-bottom:1px solid var(--line); }
+  .kv dt { color:var(--dim); } .kv dd { text-align:right; font-family:var(--mono); font-variant-numeric:tabular-nums; }
+  .meter-h { display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px; }
+  .meter { position:relative; height:6px; background:var(--s3); border-radius:2px; }
+  .meter > i { position:absolute; inset:0 auto 0 0; border-radius:2px; background:var(--dim); transition:width .25s; }
+  .meter > b { position:absolute; top:-3px; bottom:-3px; width:1px; background:var(--line2); }
+  .meter-l { position:relative; height:14px; font:10.5px var(--mono); color:var(--faint); margin-top:4px; }
+  .meter-l span { position:absolute; transform:translateX(-50%); } .meter-l span:last-child { transform:translateX(-100%); }
+  .lvl-risky .meter > i { background:var(--amber); } .lvl-too-high .meter > i { background:var(--red); }
+  .explain { font-size:12px; color:var(--dim); margin:8px 0 0; }
+  .explain b { color:var(--fg); font-weight:500; font-family:var(--mono); }
+  .lvl-risky .explain b { color:var(--amber); }
+  .go { width:100%; height:40px; font-size:14px; font-weight:600; border:0; background:var(--fg); color:var(--bg); border-radius:5px; }
+  .go:hover:not(:disabled) { background:var(--fg); opacity:.88; }
+  .go.warn { background:var(--amber); color:#1b1200; }
+  .go:disabled { background:var(--s3); color:var(--dim); border:1px solid var(--line2); }
+  .lvl-too-high .go:disabled { color:var(--red); background:var(--red-soft); border-color:color-mix(in srgb, var(--red) 35%, transparent); }
+  .note { font-size:12px; color:var(--faint); margin:-4px 0 0; }
+  .q-empty { padding:16px; color:var(--dim); }
+  .q-empty b { display:block; color:var(--fg); font-weight:500; margin-bottom:2px; }
+
+  /* transaction progress */
+  #step { display:flex; gap:10px; align-items:flex-start; padding:10px 16px; border-top:1px solid var(--line); font-size:12.5px; font-family:var(--mono); }
+  #step[hidden] { display:none; }
+  #step.ok { color:var(--sig); } #step.bad { color:var(--red); } #step.warn { color:var(--amber); }
+  #step span:last-child { word-break:break-all; }
+  .spin { width:12px; height:12px; margin-top:2px; border:1.5px solid var(--line2); border-top-color:var(--fg); border-radius:50%; animation:spin .7s linear infinite; flex:none; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
+  /* data pane */
+  .tabs { display:flex; gap:20px; padding:0 16px; border-bottom:1px solid var(--line); height:44px; align-items:stretch; }
+  .tabs button { border:0; background:none; border-radius:0; padding:0; color:var(--dim); font-weight:500; border-bottom:1px solid transparent; margin-bottom:-1px; display:flex; align-items:center; gap:6px; }
+  .tabs button:hover:not(:disabled) { background:none; color:var(--fg); }
+  .tabs button.on { color:var(--fg); border-bottom-color:var(--fg); }
+  .tabs .n { font-family:var(--mono); font-size:11.5px; color:var(--faint); }
+  .bar { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 16px; border-bottom:1px solid var(--line); font-size:12px; color:var(--dim); min-height:41px; }
+
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:0 12px; height:40px; text-align:left; white-space:nowrap; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { padding-left:16px; } th:last-child, td:last-child { padding-right:16px; }
+  th { font-size:12px; font-weight:400; color:var(--dim); height:34px; background:var(--s1); }
+  th[title] { cursor:help; }
+  .r { text-align:right; }
+  tbody tr:last-child td { border-bottom:0; }
+  tbody tr:hover td { background:var(--s2); }
+  tr.top td { background:var(--sig-soft); }
+  tr.top td:first-child { box-shadow:inset 2px 0 0 var(--sig); }
+  tr.top .apy { color:var(--sig); }
+  td.num { font-size:13px; }
+  .apy { font-weight:500; }
+  .venue { font-weight:500; } .venue + .sub { display:none; }
+  .mkt { display:block; color:var(--dim); max-width:200px; overflow:hidden; text-overflow:ellipsis; }
+  .rk { font-family:var(--mono); font-size:12px; color:var(--dim); }
+  .rk.risky { color:var(--amber); } .rk.too-high { color:var(--red); }
+  td .b { padding:3px 10px; font-size:12.5px; }
+  .none { padding:20px 16px; color:var(--dim); white-space:normal; height:auto; }
+
+  /* positions */
+  .pos { display:grid; grid-template-columns:minmax(0,1fr) 150px 150px 190px; gap:16px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .pos:last-child { border-bottom:0; } .pos > button { justify-self:end; }
+  .pos .k { font-size:12px; color:var(--dim); }
+  .msg { padding:20px 16px; color:var(--dim); max-width:560px; }
+  .msg b { color:var(--fg); font-weight:500; }
+
+  /* activity */
+  #log { list-style:none; margin:0; padding:6px 0; font:12.5px/1.5 var(--mono); }
+  #log li { display:grid; grid-template-columns:76px minmax(0,1fr); gap:12px; padding:4px 16px; }
+  #log li span { word-break:break-all; }
+  #log time { color:var(--faint); }
+  #log .ok { color:var(--sig); } #log .bad { color:var(--red); } #log .warn { color:var(--amber); }
+  #logEmpty { display:block !important; color:var(--dim); font-family:Geist, sans-serif; font-size:13px; padding:14px 16px !important; }
+
+  .foot { max-width:1360px; margin:0 auto; padding:0 20px 32px; color:var(--faint); font-size:12px; }
+  .show-sm { display:none; }
+
+  @media (max-width:1080px) { .hide-md { display:none; } }
+  @media (max-width:900px) {
+    .app { grid-template-columns:minmax(0,1fr); padding:12px 12px 32px; gap:12px; }
+    .ticket { position:static; }
+    .topbar { padding:0 12px; gap:10px; } .topbar .sub, #status { display:none; }
+    #walletChain { margin-left:auto; }
+    #connect { margin-left:auto; } #walletChain:not([hidden]) + #connect { margin-left:0; }
+    #step:not([hidden]) { position:fixed; left:12px; right:12px; bottom:12px; z-index:9; background:var(--s1); border:1px solid var(--line2); border-radius:6px; }
+    .foot { padding:0 12px 24px; }
+  }
+  @media (max-width:640px) {
+    .hide-sm { display:none; } .show-sm { display:inline; }
+    .venue + .sub { display:block; font-size:12px; color:var(--dim); max-width:150px; overflow:hidden; text-overflow:ellipsis; }
+    td, th { padding:0 8px; } td { height:50px; }
+    th:first-child, td:first-child { padding-left:12px; } th:last-child, td:last-child { padding-right:12px; }
+    .tabs { padding:0 12px; } .bar { padding:8px 12px; } .bar .hide-sm { display:none; }
+    .pos { grid-template-columns:1fr 1fr; padding:12px; gap:10px 12px; }
+    .pos > div:first-child, .pos > button { grid-column:1 / -1;  justify-self:stretch; }
+    #log li { grid-template-columns:62px minmax(0,1fr); padding:4px 12px; gap:8px; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <span class="mark">simpl<b>X</b></span>
+  <span class="sub">Cheapest USDC/USDT borrow rate on Aave, Morpho, Spark and Fluid</span>
+  <span id="status" class="mono">loading rates…</span>
+  <span id="walletChain" hidden></span>
+  <button id="connect">Connect wallet</button>
+</header>
+
+<div class="app">
+  <aside class="pane ticket" aria-label="Order ticket">
+    <div class="t-head"><h1>Borrow</h1><span class="dim">against ETH collateral</span></div>
+    <div class="t-in">
+      <div class="f">
+        <label for="amount">Amount</label>
+        <div class="box">
+          <input id="amount" type="number" min="0" step="any" value="500" inputmode="decimal" autocomplete="off">
+          <select id="asset" aria-label="Asset"><option value="USDC">USDC</option><option value="USDT">USDT</option></select>
+        </div>
+      </div>
+      <div class="f">
+        <label for="collateral">Collateral</label>
+        <div class="box">
+          <input id="collateral" type="number" min="0" step="any" value="1" inputmode="decimal" autocomplete="off">
+          <span class="unit">ETH</span>
+        </div>
+        <div id="colHint"></div>
+      </div>
+      <div class="f">
+        <label for="chain">Network</label>
+        <select id="chain" class="plain"><option value="">All networks</option></select>
+      </div>
+    </div>
+    <div id="best"><div class="q-empty">Loading rates…</div></div>
+    <div id="step" role="status" aria-live="polite" hidden></div>
+  </aside>
+
+  <section class="pane data">
+    <nav class="tabs" role="tablist">
+      <button data-tab="rates" class="on">Markets <span class="n" id="ratesCount">0</span></button>
+      <button data-tab="positions">Positions <span class="n" id="posCount">0</span></button>
+      <button data-tab="activity">Activity <span class="n" id="logCount"></span></button>
+    </nav>
+
+    <div class="panel" id="tab-rates">
+      <div class="bar"><span>Lowest rate first. Markets without enough liquidity for your amount are hidden.</span><span class="hide-sm mono" id="riskKey"></span></div>
+      <table>
+        <thead><tr>
+          <th>Protocol</th><th class="hide-sm">Network</th><th class="hide-md hide-sm">Market</th>
+          <th class="r" title="Variable yearly interest rate. Changes with market demand.">APY</th>
+          <th class="r hide-sm" title="What your loan would cost over a year at today's rate.">Per year</th>
+          <th class="r hide-sm" title="Maximum loan-to-value: the most you can borrow per $1 of collateral.">Max LTV</th>
+          <th class="r hide-sm" title="How much the market can still lend.">Available</th>
+          <th class="r" title="How much of the market's limit your loan would use.">Risk</th><th class="r"><span class="hide-sm">Action</span></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+
+    <div class="panel" id="tab-positions" hidden>
+      <div class="bar"><span>Open borrows <span id="posChain"></span></span><button id="refreshPos">Refresh</button></div>
+      <div id="positions"></div>
+    </div>
+
+    <div class="panel" id="tab-activity" hidden>
+      <ul id="log"><li id="logEmpty">Nothing yet. Every wallet step and transaction hash is recorded here.</li></ul>
+    </div>
+  </section>
+</div>
+
+<p class="foot">Rates are variable and refresh every minute. Network gas is extra. Borrowing uses real funds: if ETH falls far enough, the protocol sells your collateral to repay the loan.</p>
+
+<script>
+const $ = id => document.getElementById(id);
+const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+// chains whose gas token is ETH, so ETH can be wrapped into WETH; elsewhere the user must already hold WETH
+const ETH_GAS = new Set([1, 10, 8453, 42161, 59144, 534352, 324, 1868, 57073, 130, 4326]);
+const SAFE = 0.8; // warn above 80% of the protocol limit (Morpho's limit is its liquidation LTV)
+let data = { rates: [] }, busy = false, account = null, positions = [];
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtUsd = n => n == null ? '—' : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}k` : `$${n.toFixed(0)}`;
+const money = n => '$' + n.toLocaleString(undefined, { maximumFractionDigits: n < 100 ? 2 : 0 });
+const pct = x => (x * 100).toFixed(2) + '%';
+const isUsdt = s => /^USD(T|T0|₮0)$/.test(s);
+const proto = p => `<span class="venue">${esc(p)}</span>`;
+
+let stepTimer, logN = 0;
+const log = (msg, cls = '') => {
+  $('logEmpty')?.remove();
+  $('log').insertAdjacentHTML('afterbegin', `<li class="${cls}"><time>${new Date().toLocaleTimeString([], { hour12: false })}</time><span>${esc(msg)}</span></li>`);
+  $('logCount').textContent = ++logN;
+  const s = $('step'); clearTimeout(stepTimer);
+  s.className = cls; s.hidden = false;
+  s.innerHTML = (busy && cls !== 'bad' ? '<span class="spin"></span>' : '') + `<span>${esc(msg)}</span>`;
+  if (!busy || cls === 'bad') stepTimer = setTimeout(() => s.hidden = true, cls === 'bad' ? 10000 : 5000);
+};
+
+function showTab(t) {
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('.panel').forEach(p => p.hidden = p.id !== 'tab-' + t);
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+function candidates() {
+  const want = $('asset').value, amt = +$('amount').value || 0, chain = $('chain').value;
+  return data.rates.filter(r =>
+    (want === 'USDT' ? isUsdt(r.asset.symbol) : r.asset.symbol === want) &&
+    (!chain || String(r.chainId) === chain) &&
+    (r.liquidityUsd == null || r.liquidityUsd >= amt));
+}
+const colUsd = () => (+$('collateral').value || 0) * (data.ethUsd || 0);
+const yourLtv = r => { const c = colUsd(); return c ? (+$('amount').value || 0) / c : Infinity; };
+// share of the protocol's limit the loan would use
+function risk(r) {
+  const used = yourLtv(r) / r.ltv;
+  const level = used > 1 ? 'too-high' : used > SAFE ? 'risky' : used > 0.6 ? 'moderate' : 'safe';
+  return { used, level, label: { safe: 'Safe', moderate: 'Moderate', risky: 'Risky', 'too-high': 'Over limit' }[level] };
+}
+const usedPct = k => isFinite(k.used) ? Math.round(k.used * 100) + '%' : '—';
+
+function render() {
+  const list = candidates(), best = list[0], amt = +$('amount').value || 0, sym = $('asset').value;
+  const c = colUsd();
+  $('colHint').innerHTML = c ? `≈ <span class="num">${money(c)}</span>` + (best ? ` · stays Safe up to <span class="num">${money(c * best.ltv * 0.6)}</span>` : '') : '';
+
+  if (best) {
+    const k = risk(best), blocked = k.level === 'too-high' || !(amt > 0);
+    const liqPx = isFinite(k.used) && data.ethUsd ? data.ethUsd * k.used : null;
+    const ticks = [60, 80].map(t => `<b style="left:${t}%"></b>`).join('');
+    $('best').innerHTML = `<div class="q lvl-${k.level}">
+      <div class="q-top">
+        <div><div class="q-venue">${esc(best.protocol)} <span>on ${esc(best.chain)}</span></div>
+          <div class="q-mkt">${esc(best.market)} · best of ${list.length}</div></div>
+        <div class="q-apy">${pct(best.apy)}<small>variable APY</small></div>
+      </div>
+      <dl class="kv">
+        <dt>Interest per year</dt><dd>${money(amt * best.apy)}</dd>
+        <dt>Your LTV / max</dt><dd>${isFinite(yourLtv(best)) ? pct(yourLtv(best)) : '—'} <span class="faint">/</span> ${pct(best.ltv)}</dd>
+        <dt>Available to borrow</dt><dd>${fmtUsd(best.liquidityUsd)}</dd>
+      </dl>
+      <div>
+        <div class="meter-h"><span class="dim">Liquidation risk</span><span class="mono ${{ risky: 'amber', 'too-high': 'red' }[k.level] || ''}">${k.label} · ${usedPct(k)} of limit</span></div>
+        <div class="meter"><i style="width:${Math.min(k.used, 1) * 100 || 0}%"></i>${ticks}</div>
+        <div class="meter-l"><span style="left:60%">60</span><span style="left:80%">80</span><span style="left:100%">100%</span></div>
+        <p class="explain">${k.level === 'too-high'
+          ? `This loan is over ${esc(best.protocol)}'s limit and would be liquidated at once. Add ETH or borrow less.`
+          : liqPx ? `If ETH falls to <b>${money(liqPx)}</b> (−${Math.round((1 - k.used) * 100)}%), the loan hits the limit and the protocol sells part of your ETH, plus a penalty, to repay it.`
+          : 'Enter collateral to see at what ETH price the loan would be liquidated.'}</p>
+      </div>
+      <button class="go ${k.level === 'risky' ? 'warn' : ''}" data-i="0" ${blocked ? 'disabled' : ''}>${busy ? 'Transaction in progress…' : k.level === 'too-high' ? 'Over the limit: add ETH or borrow less' : `Borrow ${esc(amt.toLocaleString())} ${esc(best.asset.symbol)} on ${esc(best.protocol)}`}</button>
+      <p class="note">Your wallet asks to sign each step: wrap, approve, supply, borrow.</p>
+    </div>`;
+  } else {
+    $('best').innerHTML = `<div class="q-empty">${data.rates.length ? '<b>No market fits.</b>None has enough liquidity for this amount on this network. Lower the amount or pick All networks.' : 'Loading rates…'}</div>`;
+  }
+
+  $('ratesCount').textContent = list.length;
+  $('rows').innerHTML = list.length ? list.map((r, i) => {
+    const k = risk(r);
+    return `<tr class="${i ? '' : 'top'}">
+      <td>${proto(r.protocol)}<div class="sub">${esc(r.chain)} · ${esc(r.asset.symbol)}</div></td>
+      <td class="hide-sm">${esc(r.chain)}</td>
+      <td class="hide-md hide-sm"><span class="mkt" title="${esc(r.market)}">${esc(r.market)}</span></td>
+      <td class="r num apy">${pct(r.apy)}</td>
+      <td class="r num hide-sm">${money(amt * r.apy)}</td>
+      <td class="r num hide-sm">${pct(r.ltv)}</td>
+      <td class="r num hide-sm">${fmtUsd(r.liquidityUsd)}</td>
+      <td class="r"><span class="rk ${k.level}" title="${k.label}: ${usedPct(k)} of the limit">${usedPct(k)}</span></td>
+      <td class="r"><button class="b" data-i="${i}" ${k.level === 'too-high' ? 'disabled title="Loan exceeds this market\'s limit"' : ''}>Borrow</button></td></tr>`;
+  }).join('') : `<tr><td colspan="9" class="none">No markets match. Lower the amount or pick another network.</td></tr>`;
+  $('riskKey').innerHTML = `risk = share of limit · <span class="amber">&gt;80% risky</span> · <span class="red">&gt;100% blocked</span>`;
+
+  document.querySelectorAll('button[data-i]').forEach(b => { if (busy) b.disabled = true; b.onclick = () => borrow(list[+b.dataset.i]); });
+  const errs = Object.entries(data.errors || {}).map(([k, v]) => `${k} unavailable`).join(', ');
+  $('status').innerHTML = `ETH ${data.ethUsd ? money(data.ethUsd) : '?'} <span class="faint">·</span> ${data.rates.length} markets <span class="faint">·</span> ${data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString([], { hour12: false }) : '—'}` + (errs ? ` <span class="faint">·</span> <span class="amber">${esc(errs)}</span>` : '');
+}
+
+async function load() {
+  try {
+    data = await (await fetch('/api/rates')).json();
+    const sel = $('chain'), cur = sel.value;
+    const chains = [...new Map(data.rates.map(r => [r.chainId, r.chain])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    sel.innerHTML = '<option value="">All networks</option>' + chains.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
+    sel.value = cur;
+    render();
+  } catch (e) { $('status').innerHTML = `<span class="red">Can't reach the rates server: ${esc(e.message)}</span>`; }
+}
+
+// ---------- wallet ----------
+const MAX = ethers.MaxUint256, INT_MIN = -(2n ** 255n); // "repay/withdraw everything" sentinels (Aave/Spark, Fluid)
+const ERC20 = ['function balanceOf(address) view returns (uint256)', 'function allowance(address,address) view returns (uint256)',
+  'function approve(address,uint256) returns (bool)', 'function deposit() payable', 'function withdraw(uint256)'];
+const POOL = ['function supply(address,uint256,address,uint16)', 'function borrow(address,uint256,uint256,uint16,address)',
+  'function repay(address,uint256,uint256,address) returns (uint256)', 'function withdraw(address,uint256,address) returns (uint256)',
+  'function getUserAccountData(address) view returns (uint256 totalCollateralBase,uint256 totalDebtBase,uint256,uint256,uint256,uint256 healthFactor)',
+  'function getReserveData(address) view returns ((uint256,uint128,uint128,uint128,uint128,uint128,uint40,uint16,address aToken,address,address variableDebtToken,address,uint128,uint128,uint128))'];
+const MP = '(address loanToken,address collateralToken,address oracle,address irm,uint256 lltv)';
+const MORPHO = [`function supplyCollateral(${MP},uint256,address,bytes)`, `function borrow(${MP},uint256,uint256,address,address) returns (uint256,uint256)`,
+  `function repay(${MP},uint256,uint256,address,bytes) returns (uint256,uint256)`, `function withdrawCollateral(${MP},uint256,address,address)`,
+  'function position(bytes32,address) view returns (uint256 supplyShares,uint128 borrowShares,uint128 collateral)',
+  'function market(bytes32) view returns (uint128,uint128,uint128 totalBorrowAssets,uint128 totalBorrowShares,uint128,uint128)'];
+const FLUID_VAULT = ['function operate(uint256,int256,int256,address) payable returns (uint256,int256,int256)'];
+// only the leading UserPosition struct is decoded; the trailing vault data is ignored
+const FLUID_RESOLVER = ['function positionsNftIdOfUser(address) view returns (uint256[])', 'function vaultByNftId(uint256) view returns (address)',
+  'function positionByNftId(uint256) view returns ((uint256 nftId,address owner,bool isLiquidated,bool isSupplyPosition,int256 tick,uint256 tickId,uint256 beforeSupply,uint256 beforeBorrow,uint256 beforeDustBorrow,uint256 supply,uint256 borrow,uint256 dustBorrow))'];
+const fluidResolver = chainId => chainId === 1 ? '0x6943Ed9E53e3713Bf24a92016984254311772F1A' : '0xA5C3E16523eeeDDcC34706b0E6bE88b4c6EA95cC';
+const morphoId = mp => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(['address', 'address', 'address', 'address', 'uint256'], [mp.loanToken, mp.collateralToken, mp.oracle, mp.irm, mp.lltv]));
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+async function signer() {
+  if (!window.ethereum) throw new Error('No wallet found. Install MetaMask or Rabby.');
+  return new ethers.BrowserProvider(window.ethereum).getSigner();
+}
+async function connect() {
+  try { account = await (await signer()).getAddress(); $('connect').textContent = account.slice(0, 6) + '…' + account.slice(-4); $('connect').classList.add('connected'); await loadPositions(); }
+  catch (e) { log(e.shortMessage || e.message, 'bad'); }
+}
+$('connect').onclick = connect;
+$('refreshPos').onclick = loadPositions;
+window.ethereum?.on?.('chainChanged', () => account && loadPositions());
+window.ethereum?.on?.('accountsChanged', a => { account = a[0] || null; account ? connect() : loadPositions(); });
+
+async function switchChain(id) {
+  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + id.toString(16) }] }); }
+  catch (e) { throw new Error(`Switch your wallet to chain ${id} (add it to your wallet first if missing).`); }
+}
+
+// 30% gas buffer: Spark's USDC borrow reverts out-of-gas at the bare estimate (seen on a mainnet fork)
+async function send(label, c, fn, args, value = 0n) {
+  const gasLimit = (await c[fn].estimateGas(...args, { value })) * 13n / 10n;
+  log(`${label}: confirm in wallet…`); const tx = await c[fn](...args, { value, gasLimit }); log(`${label}: sent ${tx.hash}`); await tx.wait(); log(`${label}: confirmed ✓`, 'ok');
+}
+// USDT (Ethereum) rejects changing a non-zero allowance, so reset to 0 first
+async function approve(t, spender, amt, sym) {
+  const cur = await t.allowance(await t.runner.getAddress(), spender);
+  if (cur >= amt) return;
+  if (cur > 0n) await send(`Reset ${sym} approval`, t, 'approve', [spender, 0n]);
+  await send(`Approve ${sym}`, t, 'approve', [spender, amt]);
+}
+
+// Make sure `me` holds `amt` of the ERC20 collateral and has approved `spender`. Wraps ETH->WETH for the shortfall when possible.
+async function ensureCollateral(s, r, amt, spender) {
+  const me = await s.getAddress(), t = new ethers.Contract(r.collateral.address, ERC20, s);
+  const bal = await t.balanceOf(me);
+  if (bal < amt) {
+    if (!ETH_GAS.has(r.chainId)) throw new Error(`Need ${ethers.formatEther(amt - bal)} more ${r.collateral.symbol} on ${r.chain} (gas token isn't ETH, can't wrap).`);
+    await send(`Wrap ${ethers.formatEther(amt - bal)} ETH`, t, 'deposit', [], amt - bal);
+  }
+  await approve(t, spender, amt, r.collateral.symbol);
+}
+// Undo the wrap: WETH -> ETH, on chains where ETH is the gas token
+async function unwrap(s, r, amt) {
+  if (!ETH_GAS.has(r.chainId) || same(r.collateral.address, NATIVE) || amt === 0n) return;
+  await send(`Unwrap ${ethers.formatEther(amt)} WETH to ETH`, new ethers.Contract(r.collateral.address, ERC20, s), 'withdraw', [amt]);
+}
+
+async function borrow(r) {
+  const amount = $('amount').value, col = $('collateral').value;
+  if (!(+amount > 0) || !(+col > 0)) return log('Enter a borrow amount and ETH collateral.', 'bad');
+  const l = yourLtv(r);
+  if (l > r.ltv) return log(`LTV ${pct(l)} exceeds ${r.protocol}'s limit ${pct(r.ltv)}. Add collateral or borrow less.`, 'bad');
+  if (l > r.ltv * SAFE && !confirm(`LTV ${pct(l)} is close to the ${pct(r.ltv)} limit, liquidation risk is high. Continue?`)) return;
+
+  busy = true; render(); renderPositions();
+  try {
+    await switchChain(r.chainId);
+    const s = await signer(), me = await s.getAddress();
+    const colAmt = ethers.parseUnits(col, r.collateral.decimals), debt = ethers.parseUnits(amount, r.asset.decimals);
+    log(`Borrowing ${amount} ${r.asset.symbol} on ${r.protocol} (${r.chain}) against ${col} ${r.collateral.symbol}`);
+
+    if (r.tx.kind === 'aave') { // Aave + Spark share the v3 Pool interface
+      const pool = new ethers.Contract(r.tx.pool, POOL, s);
+      await ensureCollateral(s, r, colAmt, r.tx.pool);
+      await send('Supply collateral', pool, 'supply', [r.collateral.address, colAmt, me, 0]);
+      await send(`Borrow ${r.asset.symbol}`, pool, 'borrow', [r.asset.address, debt, 2, 0, me]);
+    } else if (r.tx.kind === 'morpho') {
+      const m = new ethers.Contract(r.tx.morpho, MORPHO, s);
+      await ensureCollateral(s, r, colAmt, r.tx.morpho);
+      await send('Supply collateral', m, 'supplyCollateral', [r.tx.marketParams, colAmt, me, '0x']);
+      await send(`Borrow ${r.asset.symbol}`, m, 'borrow', [r.tx.marketParams, debt, 0, me, me]);
+    } else if (r.tx.kind === 'fluid') { // one tx: nftId 0 opens a new position
+      const v = new ethers.Contract(r.tx.vault, FLUID_VAULT, s);
+      const native = same(r.collateral.address, NATIVE);
+      if (!native) await ensureCollateral(s, r, colAmt, r.tx.vault);
+      await send('Deposit + borrow', v, 'operate', [0, colAmt, debt, me], native ? colAmt : 0n);
+    }
+    busy = false; log(`Done. ${amount} ${r.asset.symbol} is in your wallet.`, 'ok'); showTab('positions');
+  } catch (e) { busy = false; log(e.shortMessage || e.reason || e.message, 'bad'); }
+  busy = false; render(); await loadPositions();
+}
+
+// ---------- positions (wallet's current chain, markets this page lists) ----------
+// ponytail: only scans the chain the wallet is on; scan every chain via public RPCs if users lose track of positions
+async function loadPositions() {
+  if (!account) { positions = []; return renderPositions(); }
+  try {
+    const p = new ethers.BrowserProvider(window.ethereum), chainId = Number((await p.getNetwork()).chainId), me = account;
+    const rows = data.rates.filter(r => r.chainId === chainId), found = [];
+    const chainName = rows[0]?.chain || 'chain ' + chainId;
+    $('posChain').textContent = `on ${chainName}`; $('walletChain').textContent = chainName; $('walletChain').hidden = false;
+    const bal = (addr) => new ethers.Contract(addr, ERC20, p).balanceOf(me);
+
+    // Aave / Spark: one entry per (pool, borrowed asset); collateral is shared across the pool
+    const pools = [...new Set(rows.filter(r => r.tx.kind === 'aave').map(r => r.tx.pool))];
+    for (const addr of pools) {
+      const pool = new ethers.Contract(addr, POOL, p), acct = await pool.getUserAccountData(me);
+      if (acct.totalCollateralBase === 0n && acct.totalDebtBase === 0n) continue;
+      const pr = rows.filter(r => r.tx.pool === addr);
+      const col = await bal((await pool.getReserveData(pr[0].collateral.address)).aToken);
+      let any = false;
+      for (const r of pr) {
+        const debt = await bal((await pool.getReserveData(r.asset.address)).variableDebtToken);
+        if (debt > 0n) { found.push({ r, debt, col }); any = true; }
+      }
+      if (!any && col > 0n) found.push({ r: pr[0], debt: 0n, col });
+    }
+    // Morpho: one position per market
+    for (const r of rows.filter(r => r.tx.kind === 'morpho')) {
+      const m = new ethers.Contract(r.tx.morpho, MORPHO, p), id = morphoId(r.tx.marketParams);
+      const pos = await m.position(id, me);
+      if (pos.borrowShares === 0n && pos.collateral === 0n) continue;
+      const mk = await m.market(id); // shares -> assets, rounded up, with Morpho's virtual shares
+      const debt = (pos.borrowShares * (mk.totalBorrowAssets + 1n) + mk.totalBorrowShares + 10n ** 6n - 1n) / (mk.totalBorrowShares + 10n ** 6n);
+      found.push({ r, debt, col: pos.collateral, shares: pos.borrowShares });
+    }
+    // Fluid: every position is an NFT
+    if (rows.some(r => r.tx.kind === 'fluid')) {
+      const res = new ethers.Contract(fluidResolver(chainId), FLUID_RESOLVER, p);
+      for (const nft of await res.positionsNftIdOfUser(me)) {
+        const vault = await res.vaultByNftId(nft);
+        const r = rows.find(r => r.tx.kind === 'fluid' && same(r.tx.vault, vault));
+        if (!r) continue; // a Fluid vault this page doesn't list
+        const pos = await res.positionByNftId(nft);
+        if (pos.supply > 0n || pos.borrow > 0n) found.push({ r, debt: pos.borrow, col: pos.supply, nft });
+      }
+    }
+    positions = found;
+  } catch (e) { log('Could not load positions: ' + (e.shortMessage || e.message), 'bad'); }
+  renderPositions();
+}
+
+function renderPositions() {
+  $('posCount').textContent = positions.length;
+  const amt = (v, d, max) => (+ethers.formatUnits(v, d)).toLocaleString(undefined, { maximumFractionDigits: max });
+  $('positions').innerHTML = !account
+    ? '<p class="msg"><b>Wallet not connected.</b> <button class="link" onclick="connect()">Connect</button> to list your open borrows on the network your wallet is using, and repay them.</p>'
+    : !positions.length
+    ? '<p class="msg"><b>No open borrows on this network.</b> Borrowed on another one? Switch network in your wallet and they show up here.</p>'
+    : positions.map((e, i) => `<div class="pos">
+        <div>${proto(e.r.protocol)} <span class="dim">on ${esc(e.r.chain)}</span><div class="k">${esc(e.r.market)}${e.nft ? ' · #' + e.nft : ''}</div></div>
+        <div><div class="k">You owe</div><span class="num">${amt(e.debt, e.r.asset.decimals, 4)} ${esc(e.r.asset.symbol)}</span></div>
+        <div><div class="k">Collateral</div><span class="num">${amt(e.col, e.r.collateral.decimals, 5)} ${esc(e.r.collateral.symbol)}</span></div>
+        <button data-p="${i}" ${busy ? 'disabled' : ''}>${e.debt > 0n ? 'Repay and withdraw ETH' : 'Withdraw collateral'}</button></div>`).join('');
+  document.querySelectorAll('button[data-p]').forEach(b => b.onclick = () => closePosition(positions[+b.dataset.p]));
+}
+
+// Undo a borrow: repay the full debt (incl. interest), withdraw all collateral, unwrap WETH back to ETH.
+async function closePosition(e) {
+  const { r } = e;
+  busy = true; render(); renderPositions();
+  try {
+    await switchChain(r.chainId);
+    const s = await signer(), me = await s.getAddress(), debtTok = new ethers.Contract(r.asset.address, ERC20, s);
+    if (e.debt > 0n) {
+      const have = await debtTok.balanceOf(me);
+      if (have < e.debt) throw new Error(`You owe ${ethers.formatUnits(e.debt, r.asset.decimals)} ${r.asset.symbol} (incl. interest) but hold ${ethers.formatUnits(have, r.asset.decimals)}. Top up ${ethers.formatUnits(e.debt - have, r.asset.decimals)} ${r.asset.symbol} first.`);
+    }
+    const allow = e.debt + e.debt / 1000n + 1n; // 0.1% headroom for interest accrued until the tx lands
+    log(`Closing ${r.protocol} position on ${r.chain}`);
+
+    if (r.tx.kind === 'aave') {
+      const pool = new ethers.Contract(r.tx.pool, POOL, s);
+      if (e.debt > 0n) { await approve(debtTok, r.tx.pool, allow, r.asset.symbol); await send(`Repay ${r.asset.symbol}`, pool, 'repay', [r.asset.address, MAX, 2, me]); }
+      if ((await pool.getUserAccountData(me)).totalDebtBase > 0n) log('Collateral left in place: you still owe other assets in this pool. Close those first.', 'warn');
+      else if (e.col > 0n) { await send(`Withdraw ${r.collateral.symbol}`, pool, 'withdraw', [r.collateral.address, MAX, me]); await unwrap(s, r, e.col); }
+    } else if (r.tx.kind === 'morpho') {
+      const m = new ethers.Contract(r.tx.morpho, MORPHO, s);
+      if (e.shares > 0n) { await approve(debtTok, r.tx.morpho, allow, r.asset.symbol); await send(`Repay ${r.asset.symbol}`, m, 'repay', [r.tx.marketParams, 0n, e.shares, me, '0x']); }
+      if (e.col > 0n) { await send(`Withdraw ${r.collateral.symbol}`, m, 'withdrawCollateral', [r.tx.marketParams, e.col, me, me]); await unwrap(s, r, e.col); }
+    } else if (r.tx.kind === 'fluid') {
+      if (e.debt > 0n) await approve(debtTok, r.tx.vault, allow, r.asset.symbol);
+      await send('Repay + withdraw', new ethers.Contract(r.tx.vault, FLUID_VAULT, s), 'operate', [e.nft, e.col > 0n ? INT_MIN : 0n, e.debt > 0n ? INT_MIN : 0n, me]);
+      await unwrap(s, r, e.col);
+    }
+    busy = false; log('Position closed. Collateral is back in your wallet.', 'ok');
+  } catch (err) { busy = false; log(err.shortMessage || err.reason || err.message, 'bad'); }
+  busy = false; render(); await loadPositions();
+}
+
+['asset', 'amount', 'collateral', 'chain'].forEach(id => $(id).oninput = render);
+// poll only while the tab is visible; the CDN copy changes at most once a minute
+renderPositions();
+load().then(() => window.ethereum?.request({ method: 'eth_accounts' }).then(a => a[0] && connect()));
+setInterval(() => document.visibilityState === 'visible' && load(), 60_000);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && load());
+</script>
+</body>
+</html>
