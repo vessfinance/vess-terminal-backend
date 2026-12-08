@@ -6,7 +6,7 @@ const LIFI_FEE = 0; // Vess's own fee (0.001 = 0.1%). Register "vess" at portal.
 const PREVIEW_FROM = '0x1111111111111111111111111111111111111111'; // quotes before a wallet is connected
 const PIN = ['ETH', 'USDC', 'USDT', 'USDC.e', 'USDT0', 'WETH', 'WBTC', 'cbBTC', 'DAI', 'BNB', 'POL', 'AVAX', 'S', 'MON', 'HYPE'];
 let sw = { chains: [], tokens: {}, from: { chainId: 42161, token: null }, to: { chainId: 8453, token: null }, slip: 0.005,
-  quote: null, qKey: '', qErr: '', qBusy: false, pick: null, pickChain: null, q: '', bal: {}, track: null, ready: false };
+  quote: null, qKey: '', qErr: '', qBusy: false, pick: null, pickChain: null, q: '', bal: {}, balRaw: {}, track: null, ready: false };
 let swTimer = null, swSeq = 0;
 
 async function lifi(path, params) {
@@ -39,23 +39,34 @@ async function swInit() {
 }
 
 // balances via the chain's public RPC (from LI.FI's chain list), so no network switch is needed to see them
+const balKey = side => `${account}:${sw[side].chainId}:${sw[side].token?.address}`;
+// typed amount → exact base units (null if empty/invalid). Decimals past the token's precision are cut, never rounded up.
+function amtRaw(token = sw.from.token) {
+  let v = $('swAmt').value.trim(); if (!token || !v) return null;
+  if (/e/i.test(v)) v = (+v).toFixed(Math.min(20, token.decimals)); // number inputs may hold "1e-7"
+  const [i, f = ''] = v.split('.');
+  try { const r = ethers.parseUnits(`${i || '0'}.${f.slice(0, token.decimals) || '0'}`, token.decimals); return r > 0n ? r : null; } catch { return null; }
+}
+// true when the typed amount is more than the wallet holds, compared exactly in base units (floats lose precision at 18 decimals)
+const overBalance = () => { const a = amtRaw(), b = sw.balRaw[balKey('from')]; return a != null && b != null && a > b; };
+
 async function balanceOf(side) {
   const { chainId, token } = sw[side]; if (!account || !token) return null;
-  const k = `${account}:${chainId}:${token.address}`; if (k in sw.bal) return sw.bal[k];
+  const k = balKey(side); if (k in sw.bal) return sw.bal[k];
   const url = chainOf(chainId)?.metamask?.rpcUrls?.[0]; if (!url) return null;
   try {
     const p = FORK && chainId === 1 ? new ethers.BrowserProvider(window.ethereum) : new ethers.JsonRpcProvider(url, chainId, { staticNetwork: true }); // fork: Ethereum is the local anvil
     const raw = isNative(token) ? await p.getBalance(account) : await new ethers.Contract(token.address, ERC20, p).balanceOf(account);
-    p.destroy?.(); return (sw.bal[k] = +ethers.formatUnits(raw, token.decimals));
+    p.destroy?.(); sw.balRaw[k] = raw; return (sw.bal[k] = +ethers.formatUnits(raw, token.decimals));
   } catch { return null; }
 }
 
 // fresh=true: right before sending (quotes go stale in seconds)
 async function getQuote(fresh) {
-  const { from, to } = sw, amt = +$('swAmt').value || 0;
-  if (!from.token || !to.token || !(amt > 0)) return null;
+  const { from, to } = sw;
+  if (!from.token || !to.token || amtRaw(from.token) == null) return null;
   const p = { fromChain: from.chainId, toChain: to.chainId, fromToken: from.token.address, toToken: to.token.address,
-    fromAmount: ethers.parseUnits(String(amt), from.token.decimals).toString(), fromAddress: account || PREVIEW_FROM, slippage: sw.slip, integrator: LIFI_INTEGRATOR, order: 'CHEAPEST' };
+    fromAmount: amtRaw(from.token).toString(), fromAddress: account || PREVIEW_FROM, slippage: sw.slip, integrator: LIFI_INTEGRATOR, order: 'CHEAPEST' };
   if (LIFI_FEE > 0) p.fee = LIFI_FEE;
   if (!fresh && JSON.stringify(p) === sw.qKey && sw.quote) return sw.quote;
   const q = await lifi('/quote', p); sw.qKey = JSON.stringify(p); return q;
@@ -84,7 +95,7 @@ async function swChain(id) {
 async function swGo() {
   if (!account) return connect();
   const amt = +$('swAmt').value || 0, bal = await balanceOf('from');
-  if (bal != null && amt > bal + 1e-12) return log(`You have ${fmtAmt(bal)} ${sw.from.token.symbol} on ${chainOf(sw.from.chainId).name}.`, 'bad');
+  if (bal != null && overBalance()) return log(`You have ${fmtAmt(bal)} ${sw.from.token.symbol} on ${chainOf(sw.from.chainId).name}.`, 'bad');
   busy = true; renderSwap();
   try {
     log('Getting a fresh route…');
@@ -96,7 +107,7 @@ async function swGo() {
     if (!isNative(from)) await approve(new ethers.Contract(from.address, ERC20, s), q.estimate.approvalAddress, BigInt(q.action.fromAmount), from.symbol);
     const what = `${cross ? 'Bridge' : 'Swap'} ${fmtAmt(amt)} ${from.symbol} → ${q.action.toToken.symbol} via ${q.toolDetails?.name || q.tool}`;
     const hash = (await sendTx(what, s, { to: t.to, data: t.data, value: BigInt(t.value || 0) })) || (await flushBatch(what));
-    sw.bal = {};
+    sw.bal = {}; sw.balRaw = {};
     if (cross && hash) { sw.track = { hash, q, status: 'PENDING', sub: '' }; trackBridge(); }
     else log(`${what}: done.`, 'ok');
   } catch (e) { batch = null; log(e.shortMessage || e.reason || e.message, 'bad'); }
@@ -109,7 +120,7 @@ async function trackBridge() {
     try {
       const st = await lifi('/status', { txHash: tr.hash, fromChain: tr.q.action.fromChainId, toChain: tr.q.action.toChainId, bridge: tr.q.tool });
       tr.status = st.status; tr.sub = st.substatusMessage || st.substatus || ''; tr.recv = st.receiving; renderSwap();
-      if (st.status === 'DONE') { log(`Arrived on ${chainOf(tr.q.action.toChainId)?.name}: ${fmtAmt(+ethers.formatUnits(st.receiving?.amount || tr.q.estimate.toAmount, tr.q.action.toToken.decimals))} ${tr.q.action.toToken.symbol}.`, 'ok'); sw.bal = {}; return; }
+      if (st.status === 'DONE') { log(`Arrived on ${chainOf(tr.q.action.toChainId)?.name}: ${fmtAmt(+ethers.formatUnits(st.receiving?.amount || tr.q.estimate.toAmount, tr.q.action.toToken.decimals))} ${tr.q.action.toToken.symbol}.`, 'ok'); sw.bal = {}; sw.balRaw = {}; return; }
       if (st.status === 'FAILED') { log('Bridge failed: ' + (tr.sub || 'see the explorer link'), 'bad'); return; }
     } catch {}
     await new Promise(r => setTimeout(r, 5000));
@@ -164,7 +175,7 @@ async function renderSwap() {
   const [fb, tb] = await Promise.all([balanceOf('from'), balanceOf('to')]);
   $('swFromBal').textContent = fb != null ? `Balance ${fmtAmt(fb)}` : ''; $('swToBal').textContent = tb != null ? `Balance ${fmtAmt(tb)}` : '';
   $('swMax').hidden = fb == null;
-  if (account && fb != null && amt > fb + 1e-12 && !busy) { go.disabled = true; go.textContent = `Not enough ${f.symbol} (you have ${fmtAmt(fb)})`; }
+  if (account && fb != null && overBalance() && !busy) { go.disabled = true; go.textContent = `Not enough ${f.symbol} (you have ${fmtAmt(fb)})`; }
 }
 
 // ---------- token picker ----------
@@ -202,9 +213,10 @@ $('swToks').onclick = e => { const b = e.target.closest('[data-i]'); if (b) choo
 $('swChainQ').oninput = renderPick; $('swTokQ').oninput = renderPick;
 $('swAmt').oninput = () => { sw.quote = null; renderSwap(); requote(); };
 $('swFlip').onclick = () => { [sw.from, sw.to] = [sw.to, sw.from]; if (sw.quote) $('swAmt').value = +(+ethers.formatUnits(sw.quote.estimate.toAmount, sw.quote.action.toToken.decimals)).toPrecision(6); sw.quote = null; renderSwap(); requote(); };
-$('swMax').onclick = async () => { const b = await balanceOf('from'); if (b == null) return;
-  const keep = isNative(sw.from.token) ? Math.min(b * 0.02, 0.005) : 0; // leave a little native token for gas
-  $('swAmt').value = Math.max(0, b - keep).toFixed(Math.min(8, sw.from.token.decimals)).replace(/\.?0+$/, ''); sw.quote = null; renderSwap(); requote(); };
+$('swMax').onclick = async () => { const b = await balanceOf('from'), raw = sw.balRaw[balKey('from')], t = sw.from.token; if (b == null || raw == null) return;
+  const keep = isNative(t) ? ethers.parseUnits(Math.min(b * 0.02, 0.005).toFixed(t.decimals), t.decimals) : 0n; // leave a little native token for gas
+  $('swAmt').value = ethers.formatUnits(raw > keep ? raw - keep : 0n, t.decimals).replace(/\.0$/, ''); // exact balance, never rounded up
+  sw.quote = null; renderSwap(); requote(); };
 $('swSlipBtn').onclick = () => $('swSlip').hidden = !$('swSlip').hidden;
 document.querySelectorAll('#swSlip button').forEach(b => b.onclick = () => { sw.slip = +b.dataset.s; $('swSlip').hidden = true; renderSwap(); requote(); });
 renderSwap();
