@@ -123,7 +123,7 @@ function renderHome() {
     : !shown.length ? `<tr><td colspan="7" class="empty">No ${home.tab === 'all' ? 'positions' : home.tab === 'loan' ? 'loans' : 'deposits'} yet${want ? ' on this network' : ''}. <a class="link" href="#lend">Earn on stablecoins</a> or <a class="link" href="#borrow">borrow against ETH</a>.</td></tr>`
     : shown.map((x, i) => { const r = x.r, lv = x.st && x.debt ? levelOf(x.st.used) : null;
         if (x.kind === 'fixed') return `<tr>
-          <td class="proto"><b>Morpho Midnight</b><span>${esc(TENOR_NAME[x.p.chain_id] || x.p.chain_id)} · matures ${x.p.matures_at ? fxDate(x.p.matures_at) : '—'}</span></td>
+          <td class="proto">${mktLogo('Morpho Midnight', x.p.chain_id)}<div><b>Morpho Midnight</b><span>${esc(TENOR_NAME[x.p.chain_id] || x.p.chain_id)} · matures ${x.p.matures_at ? fxDate(x.p.matures_at) : '—'}</span></div></td>
           <td class="hide-sm"><span class="type ${x.type[1]}">${x.type[0].toUpperCase()}</span></td>
           <td class="r num">${money(x.supplied)}<br><small class="muted">${x.lend ? esc(x.t.symbol) : 'collateral'}</small></td>
           <td class="r num hide-sm">${x.debt ? money(x.debt) + `<br><small class="muted">${esc(x.t.symbol)}</small>` : '—'}</td>
@@ -131,7 +131,7 @@ function renderHome() {
           <td class="r num hide-sm">fixed</td>
           <td class="r"><span class="acts"><button class="btn btn-sm" data-h="${i}" data-go="fixed">Manage</button></span></td></tr>`;
         return `<tr>
-          <td class="proto"><b>${esc(r.protocol)}</b><span>${esc(chainLabel(r.chainId))} · ${esc(r.market)}</span></td>
+          <td class="proto">${mktLogo(r.protocol, r.chainId)}<div><b>${esc(r.protocol)}</b><span>${esc(chainLabel(r.chainId))} · ${esc(r.market)}</span></div></td>
           <td class="hide-sm"><span class="type ${x.type[1]}">${x.type[0].toUpperCase()}</span></td>
           <td class="r num">${x.kind !== 'deposit' ? `${x.kind === 'pt' ? fmtAmt(x.col) : eth(x.col)} ${esc(r.collateral.symbol)}<br><small class="muted">${money(x.supplied)}</small>` : `${money(x.supplied)}<br><small class="muted">${esc(r.asset.symbol)}</small>`}</td>
           <td class="r num hide-sm">${x.debt ? money(x.debt) + `<br><small class="muted">${esc(r.asset.symbol)}</small>` : '—'}</td>
@@ -149,7 +149,7 @@ function renderHome() {
   $('hToks').innerHTML = !account ? '<li class="muted">Connect a wallet to see balances.</li>'
     : home.loading && !Object.keys(home.chains).length ? '<li class="muted">Reading balances…</li>'
     : !toks.length ? '<li class="muted">No ETH or stablecoins found on these networks.</li>'
-    : toks.filter(t => t.usd >= 1).slice(0, 12).map(t => `<li><span><b>${esc(t.symbol)}</b><small>${esc(chainLabel(t.chainId))}</small></span><span class="num">${t.amt.toLocaleString(undefined, { maximumFractionDigits: t.amt < 10 ? 4 : 2 })}<small>${t.usd ? money(t.usd) : '—'}</small></span></li>`).join('')
+    : toks.filter(t => t.usd >= 1).slice(0, 12).map(t => `<li><span class="mlogo">${coinLogo(t.symbol)}${chainLogo(t.chainId, 'ch')}</span><span class="tk"><b>${esc(t.symbol)}</b><small>${esc(chainLabel(t.chainId))}</small></span><span class="num">${t.amt.toLocaleString(undefined, { maximumFractionDigits: t.amt < 10 ? 4 : 2 })}<small>${t.usd ? money(t.usd) : '—'}</small></span></li>`).join('')
       + (toks.length > 12 || toks.some(t => t.usd < 1) ? `<li class="muted" style="font-size:12.5px">${toks.filter(t => t.usd >= 1).length > 12 ? `and ${toks.filter(t => t.usd >= 1).length - 12} more · ` : ''}balances under $1 hidden</li>` : '');
 }
 
@@ -190,7 +190,7 @@ function mapModel() {
     (() => { const mk = (typeof pp !== 'undefined' ? pp.markets.filter(m => !m.dex) : []).slice().sort((a, b) => +b.dayNtlVlm - +a.dayNtlVlm), chg = m => +m.markPx / +m.prevDayPx - 1;
       return { s: 'perps', name: 'Perps', on: !isEth, list: mk.slice(0, 3), n: mk.length, rate: m => Math.abs(chg(m)) + 0.02, fmt: m => (chg(m) >= 0 ? '+' : '') + pct(chg(m)),
         head: mk.length ? Math.max(...mk.map(m => m.maxLeverage)) + '×' : '…', sub: isEth ? 'margin is USDC' : mk.length ? `${mk.length} markets · Hyperliquid` : 'loading markets…',
-        leaf: m => ({ pb: m.name[0], pc: '#50e3c2', label: m.name + ' · $' + fmtPx(+m.markPx), title: `${m.name}-PERP on Hyperliquid: ${fmtUsd(+m.dayNtlVlm)} traded in 24h, up to ${m.maxLeverage}×` }) }; })(),
+        leaf: m => ({ logo: coinLogo(m.name), pb: m.name[0], pc: '#50e3c2', label: m.name + ' · $' + fmtPx(+m.markPx), title: `${m.name}-PERP on Hyperliquid: ${fmtUsd(+m.dayNtlVlm)} traded in 24h, up to ${m.maxLeverage}×` }) }; })(),
   ] };
 }
 
@@ -211,10 +211,10 @@ function renderMap() {
       <button type="button" class="mn m-st ${g.soon ? 'soon' : g.on ? '' : 'off'}" id="mSt-${g.s}" data-s="${g.s}" ${g.soon ? 'aria-disabled="true"' : ''}>
         <i class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">${MAP_ICONS[g.s]}</svg></i>
         <span><b>${g.name}</b><small>${esc(g.sub)}</small></span><strong>${g.head || (g.list[0] ? g.fmt(g.list[0]) : g.soon ? 'soon' : '—')}</strong></button>
-      <div class="leaves">${g.list.map((r, i) => { const L = g.leaf ? g.leaf(r) : { pb: r.protocol[0], pc: PCOL[r.protocol] || '#666', label: r.protocol + ' · ' + chainLabel(r.chainId),
+      <div class="leaves">${g.list.map((r, i) => { const L = g.leaf ? g.leaf(r) : { logo: mktLogo(r.protocol, r.chainId), pb: r.protocol[0], pc: PCOL[r.protocol] || '#666', label: r.protocol + ' · ' + chainLabel(r.chainId),
           title: `${r.protocol} · ${r.market} on ${chainLabel(r.chainId)}${r.tvlUsd ? ' · ' + fmtUsd(r.tvlUsd) + ' deposited' : ''}${r.liquidityUsd ? ' · ' + fmtUsd(r.liquidityUsd) + ' available' : ''}` };
           return `<button type="button" class="mn leaf ${g.on ? '' : 'off'}" id="mL-${g.s}-${i}" data-s="${g.s}" data-i="${i}" style="--pc:${L.pc}" title="${esc(L.title)}">
-          <i class="pb">${esc(L.pb)}</i><span>${esc(L.label)}</span><b>${g.fmt(r)}</b></button>`; }).join('')
+          ${L.logo || `<i class="pb">${esc(L.pb)}</i>`}<span>${esc(L.label)}</span><b>${g.fmt(r)}</b></button>`; }).join('')
         || (g.soon ? '' : '<span class="none">no market fits this amount</span>')}</div></div>`;
   }).join('');
   const lists = Object.fromEntries(m.groups.map(g => [g.s, g]));

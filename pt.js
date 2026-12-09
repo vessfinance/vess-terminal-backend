@@ -183,7 +183,7 @@ function renderPTTable(live, sel) {
   const rows = live.slice().sort((a, b) => ptNetAt(b, Math.min(ptS.L, maxLeverage(b.ltv))) - ptNetAt(a, Math.min(ptS.L, maxLeverage(a.ltv))));
   $('ptRows').innerHTML = rows.map((m, i) => { const L = Math.min(ptS.L, maxLeverage(m.ltv)), net = ptNetAt(m, L);
     return `<tr class="${sel && ptKey(m) === ptKey(sel) ? 'sel' : ''}">
-      <td class="proto"><b>${esc(m.market)}</b><span>${esc(m.chain)} · borrow ${esc(m.asset.symbol)}</span></td>
+      <td class="proto">${mktLogo('Pendle', m.chainId ?? m.chain)}<div><b>${esc(m.market)}</b><span>${esc(m.chain)} · borrow ${esc(m.asset.symbol)}</span></div></td>
       <td class="hide-sm">${ptDate(m)} ${matTag(m)}</td><td class="r num"><b>${pct(m.fixedApy)}</b></td><td class="r num hide-sm">${pct(m.apy)}</td>
       <td class="r num hide-sm hide-md">${pct(m.ltv)}</td><td class="r num hide-sm">${lx(maxLeverage(m.ltv))}</td>
       <td class="r num ${net >= 0 ? 'pos' : 'neg'}"><b>${(net >= 0 ? '+' : '') + pct(net)}</b></td><td class="r num hide-sm hide-md">${fmtUsd(m.liquidityUsd)}</td>

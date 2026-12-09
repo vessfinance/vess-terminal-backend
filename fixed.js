@@ -108,7 +108,7 @@ async function renderFixed() {
 function renderFxTable(rows, sel) {
   $('fxCount').textContent = rows.length ? `· ${rows.length}` : '';
   $('fxRows').innerHTML = rows.map(r => `<tr class="${sel && fxKey(r) === fxKey(sel) ? 'sel' : ''}">
-      <td class="proto"><b>${esc(r.asset.symbol)} · ${esc(r.chain)}</b><span>backed by ${esc(fxBacked(r))}</span></td>
+      <td class="proto"><span class="mlogo">${coinLogo(r.asset.symbol)}${chainLogo(r.chainId ?? r.chain, 'ch')}</span><div><b>${esc(r.asset.symbol)} · ${esc(r.chain)}</b><span>backed by ${esc(fxBacked(r))}</span></div></td>
       <td class="hide-sm">${fxDate(r.maturesAt)} <span class="mat">${Math.ceil(fxDays(r.maturesAt))}d</span></td>
       <td class="r num">${fxSideOk(r, 'lend') ? `<b class="pos">${pct(r.lendRate)}</b>` : '<span class="muted">—</span>'}</td>
       <td class="r num">${fxSideOk(r, 'borrow') ? `<b>${pct(r.borrowRate)}</b>` : '<span class="muted">—</span>'}</td>

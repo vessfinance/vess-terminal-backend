@@ -22,7 +22,7 @@ function renderLend() {
   $('lendBest').innerHTML = best ? `
     <div class="q-top"><span>Best for ${esc(amt.toLocaleString())} ${esc(sym)}</span><span>best of ${list.length}</span></div>
     <div class="q-main"><div class="q-apy num fire">${pct(best.apy)}</div>
-      <div class="q-who"><b>${esc(best.protocol)}</b><span>${esc(best.market)} · ${esc(best.chain)}</span></div></div>
+      <div class="q-who"><b>${mktLogo(best.protocol, best.chainId ?? best.chain)}${esc(best.protocol)}</b><span>${esc(best.market)} · ${esc(best.chain)}</span></div></div>
     <dl class="facts">
       <div><dt>You earn per year</dt><dd class="num">${money(amt * best.apy)}</dd></div>
       <div><dt>Per month</dt><dd class="num">${money(amt * best.apy / 12)}</dd></div>
@@ -36,7 +36,7 @@ function renderLend() {
 
   $('lendCount').textContent = list.length ? `· ${list.length}` : '';
   $('lendRows').innerHTML = list.length ? list.map((r, i) => `<tr class="${i ? '' : 'top'}">
-      <td class="proto"><b>${esc(r.protocol)}${i ? '' : '<span class="best-tag" style="display:inline">BEST</span>'}</b><span><span class="show-sm">${esc(r.chain)} · </span>${esc(r.market)} · ${esc(r.asset.symbol)}</span></td>
+      <td class="proto">${mktLogo(r.protocol, r.chainId ?? r.chain)}<div><b>${esc(r.protocol)}${i ? '' : '<span class="best-tag" style="display:inline">BEST</span>'}</b><span><span class="show-sm">${esc(r.chain)} · </span>${esc(r.market)} · ${esc(r.asset.symbol)}</span></div></td>
       <td class="hide-sm">${esc(r.chain)}</td>
       <td class="r num"><b>${pct(r.apy)}</b></td>
       <td class="r num hide-sm hide-md">${amt > 0 ? money(amt * r.apy) : '—'}</td>

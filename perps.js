@@ -363,7 +363,7 @@ function renderBar(r) {
   // every venue listing this asset, cost for the side you're on; ★ = recommended
   const long = pp.side === 'long', rec = recommend(sibs(r), long), all = sibs(r).sort((a, b) => (canTrade(b) - canTrade(a)) || ((long ? a.fl : a.fs) ?? 9) - ((long ? b.fl : b.fs) ?? 9));
   $('ppVenues').innerHTML = `<span class="muted">${long ? 'Long' : 'Short'} ${esc(r.s)} on</span>` + all.map(x => `<button type="button" class="vchip ${x === r ? 'on' : ''} ${canTrade(x) ? '' : 'ext'}" data-v="${x.v}" data-id="${esc(x.id)}"
-      title="${esc(venueName(x))}: ${long ? 'longs' : 'shorts'} pay ${yr(long ? x.fl : x.fs)}/yr · OI ${fmtUsd(x.oi || 0)}${canTrade(x) ? '' : ' · opens on ' + esc(VENUES[x.v].name)}">${rec?.row === x ? '★ ' : ''}${esc(venueName(x))} <b class="num ${(long ? x.fl : x.fs) > 0 ? 'dn' : 'up'}">${yr(long ? x.fl : x.fs)}</b>${canTrade(x) ? '' : ' ↗'}</button>`).join('')
+      title="${esc(venueName(x))}: ${long ? 'longs' : 'shorts'} pay ${yr(long ? x.fl : x.fs)}/yr · OI ${fmtUsd(x.oi || 0)}${canTrade(x) ? '' : ' · opens on ' + esc(VENUES[x.v].name)}">${protoLogo(VENUES[x.v].name)}${rec?.row === x ? '★ ' : ''}${esc(venueName(x))} <b class="num ${(long ? x.fl : x.fs) > 0 ? 'dn' : 'up'}">${yr(long ? x.fl : x.fs)}</b>${canTrade(x) ? '' : ' ↗'}</button>`).join('')
     + (rec && rec.row !== r ? `<span class="muted rec-why">★ ${esc(venueName(rec.row))}: ${esc(rec.why)}</span>` : rec ? `<span class="muted rec-why">★ recommended: ${esc(rec.why)}</span>` : '');
 }
 
