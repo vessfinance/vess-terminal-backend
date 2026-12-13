@@ -37,10 +37,23 @@ describe('gTrade funding units', () => {
   });
 });
 
-import { paradexExpiry } from '../src/services/options/venues.js';
-describe('options', () => {
-  it('reads Paradex expiry codes (crypto 08:00 UTC, TradFi 16:00 UTC)', () => {
-    expect(new Date(paradexExpiry('11DEC26', 'ETH') * 1000).toISOString()).toBe('2026-12-11T08:00:00.000Z');
-    expect(new Date(paradexExpiry('2JAN27', 'US500') * 1000).toISOString()).toBe('2027-01-02T16:00:00.000Z');
-  });
+import { parseRyskMarkets } from '../src/services/options/rysk.js';
+
+it('reads covered calls and cash-secured puts from the Rysk asset and inventory feeds', () => {
+  const asset = '0x5555555555555555555555555555555555555555';
+  const strikeAsset = '0xb88339cb7199b77e23db6e890353e22632ba630f';
+  const base = { expiration_timestamp: 4e9, index: 60, apy: 12 };
+  const combinations = {
+    call: { ...base, isPut: false, strike: 70, products: [{ asset, strikeAsset, collateralAsset: asset }] },
+    put: { ...base, isPut: true, strike: 50, products: [{ asset, strikeAsset, collateralAsset: strikeAsset }] },
+  };
+  const props = {
+    serverAssets: { 999: [{ chainId: 999, active: true, address: asset, underlying: 'HYPE', symbol: 'WHYPE',
+      underlyingAssetAddress: asset, decimals: 18, minTradeSize: '25000000000000000000', maxTradeSize: '5000000000000000000000' }] },
+    serverInventory: { HYPE: { combinations } },
+  };
+  expect(parseRyskMarkets(props.serverAssets, props.serverInventory)).toMatchObject([
+    { type: 'call', asset: 'WHYPE', currency: 'USDC', strike: 70, apr: 0.12, assetAddress: asset, collateralAsset: asset, decimals: 18 },
+    { type: 'put', asset: 'WHYPE', currency: 'USDC', strike: 50, apr: 0.12, usd: strikeAsset, collateralAsset: strikeAsset, decimals: 6 },
+  ]);
 });

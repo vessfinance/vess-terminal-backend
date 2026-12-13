@@ -60,7 +60,12 @@ async function renderFixed() {
   $('fxStatLend').textContent = lendBest ? pct(lendBest.lendRate) : '—'; $('fxStatBorrow').textContent = borBest ? pct(borBest.borrowRate) : '—'; $('fxStatN').textContent = rows.length || '—';
   renderFxTable(rows, r); renderFxPositions();
   if (account && fx.posFor !== account && !fx.posBusy) fxLoadPositions();
-  if (!r) { $('fxSum').innerHTML = ''; $('fxGo').disabled = true; $('fxGo').textContent = 'No fixed-rate markets right now'; return; }
+  if (!r) {
+    $('fxSum').innerHTML = '';
+    $('fxGo').disabled = true;
+    $('fxGo').textContent = data.pending?.includes('fixed') ? 'Loading fixed-rate markets…' : 'No fixed-rate markets right now';
+    return;
+  }
   fx.key = fxKey(r);
   const borrow = fx.side === 'borrow', amt = +$('fxAmt').value || 0, q = fx.quote && fx.qKey.startsWith(fxKey(r) + ':' + fx.side) ? fx.quote : null;
   document.querySelectorAll('#fxSide button').forEach(b => b.classList.toggle('on', b.dataset.v === fx.side));
@@ -114,21 +119,24 @@ function renderFxTable(rows, sel) {
       <td class="r num">${fxSideOk(r, 'borrow') ? `<b>${pct(r.borrowRate)}</b>` : '<span class="muted">—</span>'}</td>
       <td class="r num hide-sm hide-md">${r.lendLiq >= FX_MIN_LIQ ? fmtAmt(r.lendLiq) : '—'}</td><td class="r num hide-sm hide-md">${r.borrowLiq >= FX_MIN_LIQ ? fmtAmt(r.borrowLiq) : '—'}</td>
       <td class="r"><button class="btn btn-sm" data-fk="${fxKey(r)}">${sel && fxKey(r) === fxKey(sel) ? 'Selected' : 'Select'}</button></td></tr>`).join('')
-    || '<tr><td colspan="7" class="empty">No fixed-rate liquidity right now.</td></tr>';
+    || `<tr><td colspan="7" class="empty">${data.pending?.includes('fixed') ? 'Loading Tenor quotes…' : 'No fixed-rate liquidity right now.'}</td></tr>`;
   document.querySelectorAll('button[data-fk]').forEach(b => b.onclick = () => { fx.key = b.dataset.fk; const r = fxSel(); if (r && !fxSideOk(r, fx.side)) fx.side = fx.side === 'lend' ? 'borrow' : 'lend'; fx.qKey = ''; fx.tried = ''; renderFixed(); fxRequote(); $('fxGrid').scrollIntoView({ behavior: 'smooth' }); });
 }
 
 // ---------- positions (Tenor indexes Base, Ethereum, Arc) ----------
 const fxTok = (t, chainId) => typeof t === 'object' && t ? t : (data.fixed || []).flatMap(r => [r.asset, ...r.collaterals]).find(x => same(x.address, t || '')) || { symbol: '?', decimals: 18, address: t };
 const fxAmtOf = (v, t) => v == null ? 0 : +ethers.formatUnits(String(v).split('.')[0], t.decimals ?? 18);
-async function fxFetchPositions(addr) {
+async function fxFetchPositions(addr, onError = () => {}) {
   const res = await Promise.allSettled(Object.keys(TENOR_NAME).map(id => tenor('GET', `/v1/accounts/${addr}/positions`, null, { chain_id: id, rate_type: 'fixed' })));
+  res.forEach((x, i) => { if (x.status === 'rejected') onError(Object.values(TENOR_NAME)[i]); });
   return res.flatMap(x => x.status === 'fulfilled' ? x.value : []).filter(p => p.status !== 'closed');
 }
 async function fxLoadPositions() {
   if (!account) { fx.positions = []; return renderFxPositions(); }
   fx.posBusy = true; fx.posFor = account;
-  fx.positions = await fxFetchPositions(account);
+  const revision = walletRevision, found = await fxFetchPositions(account);
+  if (revision !== walletRevision) return;
+  fx.positions = found;
   fx.posBusy = false; renderFixed(); window.homeDirty?.();
 }
 function renderFxPositions() {

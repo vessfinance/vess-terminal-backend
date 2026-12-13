@@ -53,6 +53,7 @@ const USER = {
   approveAgent: ['HyperliquidTransaction:ApproveAgent', [['hyperliquidChain', 'string'], ['agentAddress', 'address'], ['agentName', 'string'], ['nonce', 'uint64']]],
   approveBuilderFee: ['HyperliquidTransaction:ApproveBuilderFee', [['hyperliquidChain', 'string'], ['maxFeeRate', 'string'], ['builder', 'address'], ['nonce', 'uint64']]],
   sendAsset: ['HyperliquidTransaction:SendAsset', [['hyperliquidChain', 'string'], ['destination', 'string'], ['sourceDex', 'string'], ['destinationDex', 'string'], ['token', 'string'], ['amount', 'string'], ['fromSubAccount', 'string'], ['nonce', 'uint64']]],
+  withdraw3: ['HyperliquidTransaction:Withdraw', [['hyperliquidChain', 'string'], ['destination', 'string'], ['amount', 'string'], ['time', 'uint64']]],
   usdSend: ['HyperliquidTransaction:UsdSend', [['hyperliquidChain', 'string'], ['destination', 'string'], ['amount', 'string'], ['time', 'uint64']]],
 };
 function userTypedData(action, chainId) {
@@ -100,7 +101,7 @@ const info = body => post('/info', body);
 // exchange: throws with Hyperliquid's own message on any rejection, including per-order errors
 async function exchange(action, nonce, signature) {
   const j = await post('/exchange', { action, nonce, signature, vaultAddress: null });
-  if (j.status !== 'ok') throw new Error(typeof j.response === 'string' ? j.response : JSON.stringify(j.response || j));
+  if (j.status !== 'ok') throw Object.assign(new Error(typeof j.response === 'string' ? j.response : JSON.stringify(j.response || j)), { rejected: j.status === 'err' });
   const bad = j.response?.data?.statuses?.find(s => s.error); if (bad) throw new Error(bad.error);
   return j.response;
 }

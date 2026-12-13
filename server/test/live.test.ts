@@ -5,7 +5,11 @@ import { ratesCache } from '../src/services/rates/index.js';
 
 describe.skipIf(!process.env.LIVE)('live upstreams', () => {
   it('rates: every section populated with sane values', async () => {
-    const { value: p } = await ratesCache.get();
+    let { value: p } = await ratesCache.get();
+    while (p.pending?.length) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      p = (await ratesCache.get()).value;
+    }
     console.log('rates errors:', p.errors, '| borrow', p.rates.length, 'lend', p.lend.length, 'pt', p.pt.length, 'fixed', p.fixed.length, 'ethUsd', p.ethUsd);
     expect(p.rates.length).toBeGreaterThan(10);
     expect(p.rates.every(r => r.apy >= 0 && r.apy < 1 && r.ltv > 0 && r.ltv < 1 && r.asset.address)).toBe(true);

@@ -5,5 +5,7 @@
 !server/tsconfig.build.json
 !server/src
 !index.html
+!vess-logo.jpg
+!coin-*.png
 !*.js
 !designs

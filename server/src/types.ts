@@ -66,6 +66,7 @@ export interface FixedRow {
 export type RateRow = BorrowRow | LendRow | PtRow | FixedRow;
 
 export interface RatesPayload {
+  pending?: ('pt' | 'fixed')[];
   updatedAt: string | null;
   ethUsd: number | null;
   errors: Record<string, string>; // source → last error (its previous data is still served)
@@ -118,13 +119,19 @@ export interface PerpsPayload {
 }
 
 // ---------- options ----------
-export type OptVenue = 'derive' | 'aevo' | 'paradex' | 'hypercall' | 'callput';
+export interface RyskMarket {
+  asset: string; underlying: string; chainId: number; currency: string; type: 'call' | 'put';
+  assetAddress: string; collateralAsset: string; usd: string;
+  decimals: number; minTradeSize: string; maxTradeSize: string;
+  expiry: number; strike: number; spot: number; apr: number | null;
+}
+
+export type OptVenue = 'derive';
 
 /** One option contract on one venue. Prices in USD per contract (1 contract = 1 unit of the underlying). */
 export interface OptionRow {
   v: OptVenue;
   id: string;                 // venue instrument name
-  iid?: number;               // numeric instrument id (Aevo, Hypercall)
   u: string;                  // normalized underlying (ETH, BTC, XAU, …)
   exp: number;                // expiry, unix seconds
   k: number;                  // strike

@@ -44,11 +44,11 @@ describe('api', () => {
 });
 
 describe('venue relays', () => {
-  it('only forward allow-listed Derive methods and Aevo paths', async () => {
+  it('only forwards allow-listed Derive methods', async () => {
     const d = await app.request('/api/derive/private/withdraw', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
     expect(d.status).toBe(400); expect((await json(d)).error.code).toBe('NOT_ALLOWED');
     const a = await app.request('/api/aevo/withdraw', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
-    expect(a.status).toBe(400);
-    expect((await app.request('/api/aevo/api-key')).status).toBe(400);
+    expect(a.status).toBe(404);
+    expect((await app.request('/api/aevo/orderbook')).status).toBe(404);
   });
 });

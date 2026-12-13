@@ -1,62 +1,438 @@
-// Options: one chain across Derive, Aevo, Paradex, Hypercall and CallPut. Pick an underlying + expiry, click a bid/ask,
-// compare every venue's live price for that exact contract, trade on the best one. Venue plumbing lives in optvenues.js.
-const OPT_NAMES = { derive: 'Derive', aevo: 'Aevo', paradex: 'Paradex', hypercall: 'Hypercall', callput: 'CallPut' };
-const OPT_TRADE = new Set(['derive', 'aevo', 'paradex', 'hypercall']); // in-app; CallPut is shown and linked
-const OPT_LINKS = [ // venues on onchaingreeks.xyz without a third-party trading path (yet)
-  ['CallPut', 'https://callput.app', 'Base pool options; trade on its app'], ['Rysk', 'https://app.rysk.finance', 'RFQ, buyers whitelisted'],
-  ['Dream', 'https://dream.trade', 'mobile app only'], ['Enhanced', 'https://app.enhanced.finance/vault', 'options vault'],
-];
-const OPT_APP = { derive: 'https://www.derive.xyz/options', aevo: 'https://app.aevo.xyz', paradex: 'https://app.paradex.trade', hypercall: 'https://app.hypercall.xyz', callput: 'https://callput.app' };
-let op = { idx: null, u: 'ETH', day: null, venue: 'all', dir: 'C', all: false, chain: null, chainFor: '', sel: null, side: 'buy', pick: null, quotes: {}, qFor: '', tab: 'pos', pos: [], posAt: 0, loading: false, timer: null };
-const optDay = s => new Date(s * 1000).toISOString().slice(0, 10);
-const optDayLabel = d => { const t = new Date(d + 'T00:00:00Z'), n = Math.max(0, Math.round((t - Date.now()) / 864e5)); return [t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }), n ? n + 'd' : 'today']; };
-const optPx = x => x == null ? '—' : x >= 100 ? x.toFixed(1) : x >= 1 ? x.toFixed(2) : x.toPrecision(3);
-const optStore = (k, v) => { try { const key = `opt-${k}:${account.toLowerCase()}`; if (v === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(v)); } catch { return null; } };
 
-// ---------- data ----------
-async function optLoadIndex() { op.idx = await (await fetch('/api/options')).json(); if (!op.idx.underlyings?.some(x => x.u === op.u)) op.u = op.idx.underlyings?.[0]?.u || 'ETH'; }
-async function optLoadChain(force) {
-  if (!force && op.chainFor === op.u && Date.now() - op.chain.at < 30e3) return;
-  const u = op.u, r = await fetch('/api/options?u=' + encodeURIComponent(u)), j = await r.json();
-  if (u !== op.u) return; if (!r.ok) throw new Error(j.error?.message || 'Could not load the chain');
-  op.chain = { ...j, at: Date.now() }; op.chainFor = u;
-  const days = optDays(); if (!days.includes(op.day)) op.day = days.find(d => new Date(d) - Date.now() > -864e5) || days[0];
+// Rysk markets and Derive order books are independent. Warm both before the user switches tabs.
+const op = { u: 'ETH', dir: 'both', all: false, side: 'buy', pos: [], posAt: 0, chains: new Map() };
+const rysk = { rows: [], call: {}, put: {} };
+const optDay = seconds => new Date(seconds * 1000).toISOString().slice(0, 10);
+const optDayLabel = day => new Date(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const optPx = x => x == null ? '—' : Number(x).toLocaleString('en-US', { maximumFractionDigits: Math.abs(x) >= 100 ? 2 : 6 });
+const optRows = () => (op.chains.get(op.u)?.rows || []).filter(r => r.exp * 1000 > Date.now());
+const optIndexPx = () => optRows().find(r => r.idx)?.idx;
+const ladderOpen = () => document.body.dataset.view === 'options' && location.hash === '#options/ladder';
+const ryskType = () => location.hash === '#options/puts' ? 'put' : 'call';
+
+async function marketJson(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error(`Market data unavailable (${response.status})`);
+  return response.json();
 }
-const optRows = () => (op.chain?.rows || []).filter(r => op.venue === 'all' || r.v === op.venue);
-const optDays = () => [...new Set((op.chain?.rows || []).map(r => optDay(r.exp)))].sort();
-const optIndexPx = () => { const rs = op.chain?.rows || []; return (rs.find(r => r.v === 'derive' && r.idx) || rs.find(r => r.v === 'paradex' && r.idx) || rs.find(r => r.idx))?.idx || null; };
-const optKey = (k, t) => `${op.u}|${op.day}|${k}|${t}`;
-const optContract = (k, t) => optRows().filter(r => optDay(r.exp) === op.day && r.k === k && r.t === t);
 
-// Live top of book for one contract on one venue (bulk data is up to 30 s old, and Aevo/Hypercall have none)
-async function optQuote(r) {
-  const top = (bids, asks) => ({ bid: bids?.[0] ? +bids[0][0] : null, bidSz: bids?.[0] ? +bids[0][1] : null, ask: asks?.[0] ? +asks[0][0] : null, askSz: asks?.[0] ? +asks[0][1] : null });
+function ryskSelect(id, values, selected, label = String) {
+  const select = $(id);
+  const choices = [...new Set(values)];
+  select.replaceChildren(...choices.map(value => new Option(label(value), value)));
+  const value = choices.includes(selected) ? selected : choices[0];
+  select.value = value;
+  return value;
+}
+
+function renderRysk() {
+  const type = ryskType(), state = rysk[type], put = type === 'put';
+  const markets = rysk.rows.filter(row => row.type === type && row.expiry * 1000 > Date.now());
+  $('ryskStatus').textContent = rysk.error || (markets.length ? '' : rysk.at ? 'No active markets for this strategy.' : 'Loading Rysk markets…');
+  $('ryskMarkets').hidden = !markets.length;
+  if (!markets.length) return closeRyskTicket();
+  $('ryskTitle').textContent = put ? 'Cash-secured put' : 'Covered call';
+  $('ryskCurrencyLabel').textContent = put ? 'Collateral' : 'Settlement';
+  const networks = { 1: 'Ethereum', 999: 'HyperEVM' };
+  state.chainId = ryskSelect('ryskNetwork', markets.map(r => r.chainId), state.chainId ?? 999, id => networks[id] || String(id));
+  const network = markets.filter(r => r.chainId === state.chainId);
+  state.asset = ryskSelect('ryskAsset', network.map(r => r.asset).sort(), state.asset || 'WHYPE');
+  const assets = network.filter(r => r.asset === state.asset);
+  state.currency = ryskSelect('ryskCurrency', assets.map(r => r.currency), state.currency || 'USDC');
+  const series = assets.filter(r => r.currency === state.currency);
+  const expiries = [...new Set(series.map(r => r.expiry))].sort((a, b) => a - b);
+  if (!expiries.includes(state.expiry)) state.expiry = expiries[0];
+  $('ryskDays').innerHTML = expiries.map(expiry =>
+    `<button type="button" data-expiry="${expiry}" class="${state.expiry === expiry ? 'on' : ''}">${optDayLabel(optDay(expiry))}</button>`).join('');
+  const strikes = series.filter(r => r.expiry === state.expiry).sort((a, b) => a.strike - b.strike);
+  const selected = strikes.find(r => r.strike === state.strike) || strikes[Math.floor(strikes.length / 2)];
+  state.strike = selected.strike;
+  $('ryskSpot').textContent = `${selected.underlying} $${optPx(+selected.spot.toPrecision(5))}`;
+  $('ryskStrikes').innerHTML = strikes.map(r => `<button type="button" class="rysk-row num" data-strike="${r.strike}" aria-pressed="${r === selected}">
+    <span>$${optPx(r.strike)}</span><span>${r.strike > r.spot ? '+' : ''}${pct(r.strike / r.spot - 1)}</span>
+    <span class="pos">${r.apr == null ? '—' : pct(r.apr)}</span></button>`).join('');
+
+  const key = [type, selected.chainId, selected.asset, selected.assetAddress, selected.collateralAsset, selected.usd,
+    selected.strike, selected.expiry, selected.minTradeSize, selected.maxTradeSize, selected.decimals].join(':');
+  const previousSize = rysk.ticket?.key === key ? $('ryskSize').value : '';
+  if (rysk.ticket?.key !== key || rysk.ticket.owner !== account) {
+    closeRyskTicket();
+    const ticket = rysk.ticket = { key, market: selected, owner: account, symbol: put ? state.currency : state.asset };
+    const asset = esc(state.asset), strike = '$' + optPx(state.strike);
+    const assigned = put ? `Buy ${asset} at ${strike}, even if its market price is lower.` : `Sell ${asset} at ${strike}, giving up gains above that price.`;
+    const min = ryskUnits(selected.minTradeSize, 18), max = ryskUnits(selected.maxTradeSize, 18);
+    $('ryskSummary').innerHTML = `<div class="ticket-body">
+      <div class="op-title"><b>${put ? 'Cash-secured put' : 'Covered call'}</b><span class="muted">Rysk</span></div>
+      <p>${asset} · ${strike} strike · ${esc(chainLabel(selected.chainId))}</p>
+      <div class="field"><label for="ryskSize">Option size <span>Step ${min} · Max ${max}</span></label>
+        <div class="box"><input id="ryskSize" inputmode="decimal" autocomplete="off" maxlength="40" placeholder="${min}">
+        <span class="unit">${asset}</span></div></div>
+      <dl class="facts"><div><dt>Expiry (UTC)</dt><dd>${optDayLabel(optDay(state.expiry))}</dd></div>
+        <div><dt>Est. APR</dt><dd id="ryskAPR" class="num pos"></dd></div>
+        <div><dt>Collateral</dt><dd id="ryskLock"></dd></div>
+        <div><dt>Premium</dt><dd id="ryskPremium"></dd></div>
+        <div><dt>Rysk gas fee</dt><dd id="ryskFee"></dd></div>
+        <div><dt>Net premium</dt><dd class="pos" id="ryskNet"></dd></div></dl>
+      <button type="button" class="cta" id="ryskAction"></button>
+      <button type="button" class="link fund-link" id="ryskFund">Fund ${esc(ticket.symbol)} from another network</button>
+      <button type="button" class="link fund-link" id="ryskPayout">Move available wallet funds</button>
+      <button type="button" class="btn btn-sm" id="ryskCancel" hidden>Discard quote</button>
+      <p class="fine" id="ryskHint" role="status"></p>
+      <p class="fine" id="ryskResult" role="status"></p>
+      <button type="button" class="btn btn-sm" id="ryskAcknowledge" hidden>I've checked the order status</button>
+      <h3>At expiry</h3>
+      <p><strong>${put ? 'Below' : 'Above'} ${strike}</strong> · ${assigned}</p>
+      <p><strong>Otherwise</strong> · Get your ${esc(ticket.symbol)} back.</p></div>`;
+    $('ryskSize').value = previousSize;
+    $('ryskSize').oninput = () => { clearRyskQuote(ticket); updateRyskTicket(); };
+    $('ryskCancel').onclick = () => { clearRyskQuote(ticket); updateRyskTicket(); };
+    $('ryskAcknowledge').onclick = () => { rysk.result = null; updateRyskTicket(); };
+    $('ryskPayout').onclick = () => openWithdrawal('wallet', [
+      { address: selected.usd, symbol: selected.currency, decimals: 6, chainId: selected.chainId },
+      ...(put ? [] : [{ address: selected.collateralAsset, symbol: ticket.symbol, decimals: selected.decimals, chainId: selected.chainId }]),
+    ]);
+    $('ryskFund').onclick = () => {
+      const dest = Funding.wallet('Rysk collateral', selected.chainId, { address: selected.collateralAsset, decimals: selected.decimals, symbol: ticket.symbol });
+      clearRyskQuote(ticket);
+      updateRyskTicket();
+      openFunding(dest);
+    };
+    $('ryskAction').onclick = () => runRysk(ticket);
+  }
+  $('ryskAPR').textContent = selected.apr == null ? '—' : pct(selected.apr);
+  updateRyskTicket();
+}
+
+const ryskUnits = (value, decimals) => ethers.formatUnits(value, decimals).replace(/\.0$/, '');
+
+function clearRyskQuote(t, error = '') {
+  clearInterval(t.clock);
+  t.socket?.close();
+  t.socket = t.quote = t.order = null;
+  t.preview = t.fundingIssue = '';
+  t.approved = false;
+  t.error = error;
+}
+
+function closeRyskTicket() {
+  const t = rysk.ticket;
+  if (t && !t.sent) clearRyskQuote(t);
+  rysk.ticket = null;
+}
+
+function ryskOrder(t) {
+  const size = $('ryskSize').value.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(size)) throw Error('Enter the option size.');
+  const quantity = ethers.parseUnits(size, 18);
+  return Rysk.order(t.market, quantity, ethers.parseUnits(String(t.market.strike), 8), t.owner || ethers.ZeroAddress);
+}
+
+function updateRyskTicket() {
+  const t = rysk.ticket;
+  if (!t) return;
+  const m = t.market, quote = t.quote, result = rysk.result;
+  let order, invalid;
+  try { order = ryskOrder(t); } catch (e) { invalid = e.shortMessage || e.message; }
+  const money = n => n == null ? '—' : ryskUnits(n, 6) + ' ' + m.currency;
+  $('ryskLock').textContent = order ? ryskUnits(order.amount, m.decimals) + ' ' + t.symbol : '—';
+  $('ryskPremium').textContent = money(quote?.premium);
+  $('ryskFee').textContent = money(quote?.terms.gasFee);
+  $('ryskNet').textContent = money(quote?.net);
+  const seconds = quote && Math.ceil((quote.terms.validUntil * 1000 - Date.now()) / 1000);
+  const locked = rysk.working || result?.unknown;
+  const button = $('ryskAction');
+  $('ryskSize').disabled = !!rysk.working;
+  button.disabled = !!(locked || invalid || (quote && FORK));
+  let action = 'Get live quote', hint = invalid || 'You can request a quote without a wallet or collateral.';
+  if (quote) {
+    if (!account || FORK) {
+      action = FORK ? 'Preview only' : 'Connect wallet';
+      hint = FORK ? 'Live orders are unavailable in fork mode.' : 'Connect to request a tradable quote.';
+    } else if (t.preview) {
+      action = t.preview === 'network' ? 'Switch to ' + chainLabel(m.chainId) : 'Retry wallet';
+      hint = 'Connect on ' + chainLabel(m.chainId) + ' to trade. Your quote will refresh.';
+    } else if (t.fundingIssue) {
+      action = 'Check balance';
+      hint = t.fundingIssue;
+    } else if (!t.approved) {
+      action = 'Approve ' + t.symbol;
+      hint = `Approve ${$('ryskLock').textContent} for Rysk’s margin pool. You’ll review a fresh quote before signing. Wallet gas is separate.`;
+    } else {
+      action = 'Sign and submit order';
+      hint = 'Signing submits this order to Rysk.';
+    }
+    hint = `Quote expires in ${Math.max(0, seconds)}s. ` + hint;
+  }
+  button.textContent = rysk.working || (result?.unknown ? 'Check previous order' : action);
+  $('ryskCancel').hidden = !quote || !!locked;
+  $('ryskHint').classList.toggle('bad', !!t.error);
+  $('ryskHint').textContent = t.error || hint;
+  $('ryskResult').textContent = result?.text || '';
+  $('ryskAcknowledge').hidden = !result?.unknown;
+}
+
+function checkRyskTicket(t) {
+  if (rysk.ticket !== t || account !== t.owner || !t.order || t.market.expiry * 1000 <= Date.now()) {
+    throw Error('Market or wallet changed. Request a new quote.');
+  }
+  if (t.quote && t.quote.terms.validUntil * 1000 <= Date.now()) throw Error('Quote expired. Request a new one.');
+  if (t.socket && t.socket.readyState !== WebSocket.OPEN) throw Error('Rysk disconnected. Request a new quote.');
+}
+
+async function checkRyskWallet(t) {
+  const [chain, wallets] = await Promise.all(['eth_chainId', 'eth_accounts'].map(method => walletProvider().request({ method })));
+  checkRyskTicket(t);
+  if (Number(chain) !== t.market.chainId || !wallets.some(a => same(a, t.owner))) throw Error('Check your wallet account and network.');
+}
+
+// Wallet reads must never hide a valid premium. Check again before any transaction.
+async function checkRyskFunding(t) {
+  const { request, amount, pool } = t.order;
+  t.approved = false;
   try {
-    if (r.v === 'aevo') { const b = await (await fetch(`/api/aevo/orderbook?instrument_name=${encodeURIComponent(r.id)}`)).json(); return top(b.bids, b.asks); }
-    if (r.v === 'hypercall') { const b = (await (await fetch(`https://api.hypercall.xyz/orderbook?instrument_id=${r.iid}&depth=5`)).json()).result || {};
-      return { ...top(b.bids, b.asks), mark: b.mark_price || r.mark, delta: b.greeks?.delta ?? r.delta, iv: b.mark_iv || r.iv }; }
-    if (r.v === 'derive') { const t = await OPTV.deriveCall('public/get_ticker', { instrument_name: r.id }); const n = x => +x > 0 ? +x : null;
-      return { bid: n(t.b ?? t.best_bid_price), ask: n(t.a ?? t.best_ask_price), bidSz: n(t.B ?? t.best_bid_amount), askSz: n(t.A ?? t.best_ask_amount), mark: +(t.M ?? t.mark_price) || r.mark }; }
-    if (r.v === 'paradex') { const b = await (await fetch(`${OPTV.PARADEX.api}/orderbook/${encodeURIComponent(r.id)}?depth=5`)).json(); if (b.bids || b.asks) return top(b.bids, b.asks); }
-  } catch {}
-  return { bid: r.bid, ask: r.ask, bidSz: r.bidSz, askSz: r.askSz };
-}
-async function optRefreshQuotes() {
-  if (!op.sel) return; const key = op.sel.key, rows = optContract(op.sel.k, op.sel.t);
-  const qs = await Promise.all(rows.map(async r => [r.v, { ...r, ...(await optQuote(r)) }]));
-  if (op.sel?.key !== key) return;
-  op.quotes = Object.fromEntries(qs); op.qFor = key; renderOptTicket();
-}
-// best venue for the side: lowest ask to buy, highest bid to sell, among venues tradable in Vess
-function optBest() {
-  const q = Object.values(op.quotes).filter(x => OPT_TRADE.has(x.v)), buy = op.side === 'buy';
-  return q.filter(x => buy ? x.ask : x.bid).sort((a, b) => buy ? a.ask - b.ask : b.bid - a.bid)[0] || null;
+    await checkRyskWallet(t);
+    t.signer = await signer();
+    const token = t.token = new ethers.Contract(request.collateralAsset, [...ERC20, 'function decimals() view returns (uint8)'], t.signer);
+    const [balance, allowance, decimals] = await Promise.all([
+      token.balanceOf(t.owner), token.allowance(t.owner, pool), token.decimals(),
+    ]);
+    await checkRyskWallet(t);
+    if (Number(decimals) !== t.market.decimals) throw Error('Collateral decimals do not match this market.');
+    t.fundingIssue = balance < amount
+      ? `You have ${ryskUnits(balance, t.market.decimals)} ${t.symbol}. Add ${ryskUnits(amount - balance, t.market.decimals)} ${t.symbol} to trade.`
+      : '';
+    t.approved = !t.fundingIssue && allowance >= amount;
+  } catch (e) {
+    t.fundingIssue = e.shortMessage || e.message || 'Could not check your wallet balance.';
+  }
+  checkRyskTicket(t);
 }
 
-// ---------- venue accounts ----------
-const optAcct = {}; // per venue, this session: { ready, note, balance, ... }
-let paradexSess = null; // { acct, cfg, jwt, at } — the Paradex key can withdraw, so it lives in memory only
-async function walletTyped(td) { return (await signer()).signTypedData(td.domain, td.types, td.message); }
+async function ryskQuote(t) {
+  clearRyskQuote(t);
+  t.order = ryskOrder(t);
+  const { request } = t.order;
+  t.isEIP1271 = false;
+  if (t.owner && !FORK) {
+    try {
+      const chain = await walletProvider().request({ method: 'eth_chainId' });
+      if (Number(chain) !== request.chainId) t.preview = 'network';
+      else {
+        const code = await walletProvider().request({ method: 'eth_getCode', params: [t.owner, 'latest'] });
+        t.isEIP1271 = code !== '0x' && !code.startsWith('0xef0100');
+      }
+    } catch { t.preview = 'wallet'; }
+  } else t.preview = 'anonymous';
+  checkRyskTicket(t);
+  if (t.preview) request.taker = ethers.ZeroAddress;
+  const socket = t.socket = new WebSocket('wss://v12.rysk.finance/taker');
+  const quote = await Rysk.rpc(socket, 'request', { ...request, isEIP1271: t.isEIP1271 });
+  checkRyskTicket(t);
+  t.quote = await Rysk.review(t.order, quote);
+  checkRyskTicket(t);
+  if (!t.preview) {
+    rysk.working = 'Checking balance…';
+    updateRyskTicket();
+    await checkRyskFunding(t);
+  }
+  t.clock = setInterval(() => {
+    if (rysk.working) return;
+    try { checkRyskTicket(t); } catch (e) { clearRyskQuote(t, e.message); }
+    updateRyskTicket();
+  }, 1000);
+}
+
+async function submitRysk(t) {
+  const { quote, signer: wallet, socket, market: m } = t;
+  if (t.preview || !t.approved || !same(quote.terms.taker, t.owner)) throw Error('Request a quote for the connected wallet.');
+  const signed = await Rysk.sign(wallet, quote.terms, t.isEIP1271);
+  await checkRyskWallet(t);
+  clearInterval(t.clock);
+  t.sent = true;
+  rysk.working = 'Submitting to Rysk…';
+  updateRyskTicket();
+  const label = `${ryskUnits(signed.quantity, 18)} ${m.asset} $${m.strike} ${m.type} · ${chainLabel(m.chainId)}`;
+  let hash;
+  try {
+    hash = await Rysk.rpc(socket, 'confirm', signed);
+  } catch (e) {
+    if (!e.rejected) {
+      rysk.result = { unknown: true, text: `${label} · Status unknown. Check your wallet activity before submitting another order.` };
+      return;
+    }
+    throw e;
+  } finally {
+    t.sent = false;
+    clearRyskQuote(t);
+  }
+  rysk.result = { text: `${label} submitted · ${hash}` };
+  rysk.working = 'Waiting for settlement…';
+  updateRyskTicket();
+  const receipt = await wallet.provider.waitForTransaction(hash, 1, 60000).catch(() => null);
+  const status = !receipt ? 'Settlement unverified. Check your wallet activity' : receipt.status === 1 ? 'Settled' : 'Transaction reverted';
+  rysk.result = { text: `${label} · ${status} · ${hash}`, unknown: !receipt };
+  if (rysk.ticket === t) $('ryskSize').value = '';
+}
+
+async function runRysk(t) {
+  if (rysk.working || rysk.result?.unknown || t !== rysk.ticket) return;
+  if (t.quote && !account) return connect();
+  try {
+    if (!t.quote || t.preview) {
+      if (t.quote && FORK) return;
+      rysk.working = 'Getting quote…';
+      updateRyskTicket();
+      if (t.preview === 'network') {
+        clearRyskQuote(t);
+        await switchChain(t.market.chainId);
+        if (t !== rysk.ticket) return;
+      }
+      return await ryskQuote(t);
+    }
+    if (busy || batch) throw Error('Finish the other wallet action first.');
+    const checking = !!t.fundingIssue, wasApproved = t.approved;
+    rysk.working = checking ? 'Checking balance…' : wasApproved ? 'Sign in wallet…' : 'Approving collateral…';
+    updateRyskTicket();
+    await checkRyskFunding(t);
+    // Never convert a balance check or an approval click into a signature prompt.
+    if (checking || t.fundingIssue || wasApproved !== t.approved) return;
+    if (!t.approved) {
+      const { amount, pool } = t.order;
+      clearInterval(t.clock);
+      t.socket.close();
+      t.socket = t.quote = null;
+      await approve(t.token, pool, amount, t.symbol);
+      await checkRyskWallet(t);
+      rysk.working = 'Refreshing quote…';
+      updateRyskTicket();
+    }
+    if (t.quote) await submitRysk(t);
+    else await ryskQuote(t);
+  } catch (e) {
+    const message = e.code === 'ACTION_REJECTED' || e.code === 4001 ? 'Wallet request cancelled.' : e.shortMessage || e.message;
+    if (/custom strikes/i.test(message)) {
+      clearRyskQuote(t, 'Rysk no longer lists this strike. Choose another strike to get a quote.');
+      loadRysk();
+    } else clearRyskQuote(t, message);
+    if (rysk.ticket !== t) log(message, 'bad');
+  } finally {
+    rysk.working = '';
+    updateRyskTicket();
+  }
+}
+
+function walletNetworkChanged() {
+  const t = rysk.ticket;
+  if (t?.socket && !t.sent) {
+    clearRyskQuote(t, 'Network changed. Request a new quote.');
+    updateRyskTicket();
+  }
+}
+
+for (const [id, key] of [['ryskNetwork', 'chainId'], ['ryskAsset', 'asset'], ['ryskCurrency', 'currency']]) {
+  $(id).onchange = e => {
+    const state = rysk[ryskType()];
+    state[key] = key === 'chainId' ? Number(e.target.value) : e.target.value;
+    state.strike = null;
+    renderRysk();
+  };
+}
+$('ryskDays').onclick = e => {
+  const button = e.target.closest('[data-expiry]');
+  if (button) { rysk[ryskType()].expiry = +button.dataset.expiry; renderRysk(); }
+};
+$('ryskStrikes').onclick = e => {
+  const button = e.target.closest('[data-strike]');
+  if (button) {
+    rysk[ryskType()].strike = +button.dataset.strike;
+    renderRysk();
+    if (matchMedia('(max-width:1100px)').matches) $('ryskSummary').scrollIntoView({ block: 'start' });
+  }
+};
+
+async function loadRysk() {
+  if (rysk.loading) return;
+  rysk.loading = true;
+  try {
+    const result = await marketJson('/api/options/rysk');
+    if (!result.pending) {
+      rysk.rows = result.rows;
+      rysk.at = result.at;
+      rysk.error = '';
+    }
+  } catch {
+    rysk.error = 'Rysk refresh failed. Retrying…';
+  } finally {
+    rysk.loading = false;
+  }
+  if (document.body.dataset.view === 'options' && !ladderOpen()) renderRysk();
+}
+
+async function loadLadder() {
+  const u = op.u;
+  if (op.loading === u) return;
+  op.loading = u;
+  try {
+    const [index, chain] = await Promise.allSettled([
+      marketJson('/api/options'), marketJson('/api/options?u=' + encodeURIComponent(u)),
+    ]);
+    if (op.u !== u) return;
+    if (index.status === 'fulfilled') op.index = index.value;
+    if (chain.status === 'fulfilled' && chain.value.rows.length) op.chains.set(u, chain.value);
+    const assets = op.index?.underlyings || [];
+    op.partial = op.index?.errors?.derive === 'still loading';
+    if (assets.length && !assets.some(a => a.u === u) && (!op.partial || !op.chains.size)) {
+      op.u = assets[0].u;
+      op.sel = null;
+      return loadLadder();
+    }
+    op.error = !op.partial && (chain.status === 'rejected' || op.index?.errors?.derive);
+  } finally {
+    if (op.loading === u) op.loading = null;
+  }
+  if (ladderOpen()) renderLadder();
+}
+
+function renderOptions() {
+  clearTimeout(op.timer);
+  if (ladderOpen() || document.body.dataset.view !== 'options') closeRyskTicket();
+  if (document.body.dataset.view !== 'options') return;
+  const ladder = ladderOpen();
+  $('ryskView').hidden = ladder;
+  $('deriveView').hidden = !ladder;
+  for (const link of $('opNav').querySelectorAll('a')) {
+    if (link.hash === location.hash) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  if (ladder) {
+    renderLadder();
+    if (!op.chains.has(op.u) || Date.now() - op.chains.get(op.u).at > 30000) loadLadder();
+    if (account && op.posFor !== account) optLoadPositions().then(renderOptPositions);
+  } else {
+    renderRysk();
+    if (!rysk.at || Date.now() - rysk.at > 30000) loadRysk();
+  }
+  scheduleOptions();
+}
+
+function scheduleOptions() {
+  if (document.body.dataset.view !== 'options') return;
+  const ladder = ladderOpen();
+  const waiting = ladder ? !op.chains.has(op.u) : !rysk.at;
+  const delay = waiting && !(ladder ? op.error : rysk.error) ? 400 : ladder && op.partial ? 3000 : 10000;
+  op.timer = setTimeout(() => {
+    if (document.visibilityState === 'visible') {
+      if (ladder) {
+        loadLadder();
+        if (op.sel) refreshTicker();
+        if (account && Date.now() - op.posAt > 30000) optLoadPositions().then(renderOptPositions);
+      } else if (!rysk.at || Date.now() - rysk.at > 30000) loadRysk();
+    }
+    scheduleOptions();
+  }, delay);
+}
+
+const optStore = (k, v) => { try { const key = `opt-${k}:${account.toLowerCase()}`; if (v === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(v)); } catch { return null; } };
 
 async function deriveSession() {
   const s = optStore('derive'); if (!s?.key || s.exp < Date.now() / 1000 + 3600) return null;
@@ -69,333 +445,298 @@ async function deriveSubaccount(mgr) {
     const sa = await OPTV.deriveCall('private/get_subaccount', { subaccount_id: id }, await OPTV.deriveHeaders(account, s.w)).catch(() => null);
     if (sa && (sa.manager_id === mgr || sa.margin_manager_id === mgr || JSON.stringify(sa).includes(`"manager_id":${mgr}`))) return { id, sa };
   }
-  return ids.length ? { id: ids[ids.length - 1], sa: null, guess: true } : null;
-}
-const OPT_SETUP = {
-  async derive() {
-    await switchChain(1);
-    const s = await signer(), sk = ethers.Wallet.createRandom(), expiry = Math.floor(Date.now() / 1000) + 600, keyExp = Math.floor(Date.now() / 1000) + 30 * 86400, nonce = OPTV.deriveNonce();
-    const data = OPTV.deriveSessionData(sk.address, keyExp, [OPTV.DERIVE.SCOPE_TRADE_OPTION], []);
-    log('Derive: sign in your wallet to approve a trading key (options only, can\'t withdraw)…');
-    const signature = await OPTV.deriveSignAction(s, { subaccountId: 0, nonce, module: OPTV.DERIVE.SESSION, data, expiry, owner: account, signer: account });
-    await OPTV.deriveCall('private/set_session_key', { wallet: account, public_session_key: sk.address, expiry_sec: keyExp, subaccount_ids: [], protocol_scopes: ['trade:orderbook:option'],
-      offchain_scopes: ['account_info'], label: 'Vess', nonce, signer: account, signature, signature_expiry_sec: expiry, module: OPTV.DERIVE.SESSION }, await OPTV.deriveHeaders(account, s));
-    optStore('derive', { key: sk.privateKey, exp: keyExp });
-  },
-  async aevo() {
-    await switchChain(1);
-    const sk = ethers.Wallet.createRandom(), expiry = Math.floor(Date.now() / 1000) + 30 * 86400;
-    log('Aevo: sign in your wallet to register a trading key (it can trade, never withdraw)…');
-    const r = await OPTV.aevoCall('POST', '/register', { body: await OPTV.aevoRegisterBody(await signer(), account, sk, expiry) });
-    optStore('aevo', { signing: sk.privateKey, key: r.api_key, secret: r.api_secret, exp: expiry });
-  },
-  async paradex() {
-    await switchChain(1);
-    log('Paradex: sign twice in your wallet to open your Paradex account (the same key every time)…');
-    const cfg = await OPTV.paradexConfig(), acct = await OPTV.paradexAccount(walletTyped, cfg);
-    await OPTV.paradexOnboard(acct, account, cfg);
-    paradexSess = { acct, cfg, jwt: await OPTV.paradexJwt(acct, cfg), at: Date.now(), for: account };
-  },
-  async hypercall() {
-    await switchChain(OPTV.HYPERCALL.chainId);
-    const agent = ethers.Wallet.createRandom();
-    log('Hypercall: sign in your wallet to approve a trading key…');
-    await OPTV.hcCall('POST', '/approve-agent', await OPTV.hcApproveBody(await signer(), agent.address));
-    optStore('hypercall', { agent: agent.privateKey });
-  },
-};
-const optReady = v => v === 'derive' ? !!optStore('derive')?.key && optStore('derive').exp > Date.now() / 1000 + 3600 : v === 'aevo' ? !!optStore('aevo')?.key
-  : v === 'paradex' ? paradexSess?.for === account : v === 'hypercall' ? !!optStore('hypercall')?.agent : false;
-async function paradexJwtFresh() { if (Date.now() - paradexSess.at > 150e3) { paradexSess.jwt = await OPTV.paradexJwt(paradexSess.acct, paradexSess.cfg); paradexSess.at = Date.now(); } return paradexSess.jwt; }
-const paradexGet = async path => (await fetch(OPTV.PARADEX.api + path, { headers: { authorization: 'Bearer ' + await paradexJwtFresh() } })).json();
-
-// ---------- orders ----------
-async function optSend(r, { isBuy, size, price, ioc, reduce }) {
-  if (r.v === 'derive') {
-    const s = await deriveSession(), sub = await deriveSubaccount(r.x.mgr);
-    if (!sub) throw new Error(`Derive: no ${r.x.cur} account yet. Deposit USDC first (below).`);
-    const fee = Math.max(+r.x.takerFee * (r.idx || r.k) + (+r.x.baseFee) / size, price * 0.125) * 2; // max fee per contract; actual is lower
-    const expiry = Math.floor(Date.now() / 1000) + 600, nonce = OPTV.deriveNonce(), tick = +r.x.tick, px = Math.round(price / tick) * tick;
-    const data = OPTV.deriveOrderData(r.x, { price: px, amount: size, maxFee: fee, subaccountId: sub.id, isBid: isBuy });
-    const signature = await OPTV.deriveSignAction(s.w, { subaccountId: sub.id, nonce, module: OPTV.DERIVE.TRADE, data, expiry, owner: account, signer: s.w.address });
-    const res = await OPTV.deriveCall('private/order', { instrument_name: r.id, direction: isBuy ? 'buy' : 'sell', order_type: 'limit', time_in_force: ioc ? 'ioc' : 'gtc', reduce_only: !!reduce,
-      limit_price: String(+px.toFixed(12)), amount: String(size), max_fee: String(+fee.toFixed(6)), nonce, signature, signature_expiry_sec: expiry, signer: s.w.address, subaccount_id: sub.id, label: 'vess' }, await OPTV.deriveHeaders(account, s.w));
-    return `${res.order?.order_status || 'sent'}${res.trades?.length ? `, filled ${res.trades.reduce((a, t) => a + +t.trade_amount, 0)}` : ''}`;
-  }
-  if (r.v === 'aevo') {
-    const a = optStore('aevo'), body = await OPTV.aevoOrderBody(new ethers.Wallet(a.signing), account, { instrument: r.iid, isBuy, price, amount: size, ioc });
-    if (reduce) body.reduce_only = true;
-    const res = await OPTV.aevoCall('POST', '/orders', { creds: { key: a.key, secret: a.secret }, body });
-    return `${res.order_status || 'sent'}${+res.filled ? `, filled ${+res.filled / 1e6 || res.filled}` : ''}`;
-  }
-  if (r.v === 'paradex') {
-    const tick = (await (await fetch(`${OPTV.PARADEX.api}/markets?market=${encodeURIComponent(r.id)}`)).json()).results?.[0]?.price_tick_size || 0.1;
-    const body = await OPTV.paradexOrderBody(paradexSess.acct, paradexSess.cfg, { market: r.id, isBuy, size, price: +(Math.round(price / +tick) * +tick).toFixed(8), ioc });
-    if (reduce) body.flags = ['REDUCE_ONLY'];
-    const res = await fetch(`${OPTV.PARADEX.api}/orders`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + await paradexJwtFresh() }, body: JSON.stringify(body) });
-    const j = await res.json(); if (!res.ok) throw new Error(`Paradex: ${j.message || j.error || res.status}`);
-    return j.status || 'sent';
-  }
-  if (r.v === 'hypercall') {
-    const res = await OPTV.hcCall('POST', '/order', await OPTV.hcOrderBody(new ethers.Wallet(optStore('hypercall').agent), account, { symbol: r.id, isBuy, size, price, ioc }));
-    return `${res.status || 'sent'}${+res.filled_size ? `, filled ${res.filled_size}` : ''}`;
-  }
-  throw new Error(`${OPT_NAMES[r.v]} isn't tradable in Vess yet.`);
+  return null;
 }
 
-// ---------- deposits ----------
-async function optDeposit(v, amt, r) {
-  if (!(amt > 0)) throw new Error('Enter an amount.');
-  if (v === 'derive') {
-    if (amt < 10) throw new Error('Derive\'s minimum deposit is $10 (smaller deposits are lost).');
-    await switchChain(1);
-    const { address } = await OPTV.deriveCall('public/register_deposit_address', { wallet: account, manager_id: r.x.mgr });
-    const t = new ethers.Contract('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', [...ERC20, 'function transfer(address,uint256) returns (bool)'], await signer());
-    await send(`Deposit ${amt} USDC to Derive (${r.x.cur} options account)`, t, 'transfer', [address, ethers.parseUnits(String(amt), 6)]);
-    return 'Sent. Derive credits it in about 2 minutes.';
+async function setupDerive() {
+  await switchChain(1);
+  const s = await signer(), sk = ethers.Wallet.createRandom(), expiry = Math.floor(Date.now() / 1000) + 600, keyExp = Math.floor(Date.now() / 1000) + 30 * 86400, nonce = OPTV.deriveNonce();
+  const data = OPTV.deriveSessionData(sk.address, keyExp, [OPTV.DERIVE.SCOPE_TRADE_OPTION], []);
+  log('Derive: sign in your wallet to approve a trading key (options only, can\'t withdraw)…');
+  const signature = await OPTV.deriveSignAction(s, { subaccountId: 0, nonce, module: OPTV.DERIVE.SESSION, data, expiry, owner: account, signer: account });
+  await OPTV.deriveCall('private/set_session_key', { wallet: account, public_session_key: sk.address, expiry_sec: keyExp, subaccount_ids: [], protocol_scopes: ['trade:orderbook:option'],
+    offchain_scopes: ['account_info'], label: 'Vess', nonce, signer: account, signature, signature_expiry_sec: expiry, module: OPTV.DERIVE.SESSION }, await OPTV.deriveHeaders(account, s));
+  optStore('derive', { key: sk.privateKey, exp: keyExp });
+}
+
+async function optSend(r, { isBuy, size, price, ioc, reduce, subaccount }) {
+  if (!r || r.v !== 'derive' || r.exp * 1000 <= Date.now()) throw new Error('Select an active Derive contract.');
+  const s = await deriveSession(), sub = subaccount ? { id: subaccount } : await deriveSubaccount(r.x.mgr);
+  if (!sub) throw new Error(`Derive: no ${r.x.cur} account yet. Deposit USDC first (below).`);
+  const fee = Math.max(+r.x.takerFee * (r.idx || r.k) + (+r.x.baseFee) / size, price * 0.125) * 2; // max fee per contract; actual is lower
+  const expiry = Math.floor(Date.now() / 1000) + 600, nonce = OPTV.deriveNonce(), tick = +r.x.tick, px = Math.round(price / tick) * tick;
+  const data = OPTV.deriveOrderData(r.x, { price: px, amount: size, maxFee: fee, subaccountId: sub.id, isBid: isBuy });
+  const signature = await OPTV.deriveSignAction(s.w, { subaccountId: sub.id, nonce, module: OPTV.DERIVE.TRADE, data, expiry, owner: account, signer: s.w.address });
+  const res = await OPTV.deriveCall('private/order', { instrument_name: r.id, direction: isBuy ? 'buy' : 'sell', order_type: 'limit', time_in_force: ioc ? 'ioc' : 'gtc', reduce_only: !!reduce,
+    limit_price: String(+px.toFixed(12)), amount: String(size), max_fee: String(+fee.toFixed(6)), nonce, signature, signature_expiry_sec: expiry, signer: s.w.address, subaccount_id: sub.id, label: 'vess' }, await OPTV.deriveHeaders(account, s.w));
+  return `${res.order?.order_status || 'sent'}${res.trades?.length ? `, filled ${res.trades.reduce((a, t) => a + +t.trade_amount, 0)}` : ''}`;
+}
+
+function renderLadder() {
+  const rows = optRows();
+  const days = [...new Set(rows.map(r => r.exp))].sort((a, b) => a - b);
+  if (!days.includes(op.exp)) {
+    op.exp = days.find(day => rows.some(r => r.exp === day && (r.bid || r.ask))) ?? days[0];
+    op.sel = null;
+    op.scrolled = false;
   }
-  if (v === 'aevo') {
-    await switchChain(1);
-    const s = await signer(), t = new ethers.Contract(OPTV.AEVO.L1_USDC, ERC20, s), a = ethers.parseUnits(String(amt), 6);
-    const bridge = new ethers.Contract(OPTV.AEVO.L1_BRIDGE, ['function depositERC20(address _l1Token, address _l2Token, uint256 _amount, uint32 _minGasLimit, bytes _extraData)'], s);
-    await openBatch(); await approve(t, OPTV.AEVO.L1_BRIDGE, a, 'USDC');
-    await send(`Deposit ${amt} USDC to Aevo`, bridge, 'depositERC20', [OPTV.AEVO.L1_USDC, OPTV.AEVO.L2_USDC, a, 650000, '0x']); await flushBatch(`Deposit ${amt} USDC to Aevo`);
-    return 'Sent. Aevo credits it in a few minutes.';
-  }
-  if (v === 'hypercall') {
-    await switchChain(OPTV.HYPERCALL.chainId);
-    const s = await signer(), H = OPTV.HYPERCALL;
-    const f = new ethers.Contract(H.FACTORY, ['function predictAccount(address manager, uint96 salt) view returns (address account, bool exists)', 'function getCreationDeposit() view returns (uint256)', 'function createAccount(uint96 salt) payable returns (address)'], s);
-    const [acct, exists] = await f.predictAccount(account, 0), t = new ethers.Contract(H.USDC, [...ERC20, 'function decimals() view returns (uint8)'], s), a = ethers.parseUnits(String(amt), await t.decimals());
-    const router = new ethers.Contract(H.ROUTER, ['function deposit(address account, address token, uint256 amount, bool isPerp)'], s);
-    await openBatch();
-    if (!exists) await send('Create your Hypercall account', f, 'createAccount', [0], await f.getCreationDeposit());
-    await approve(t, H.ROUTER, a, 'USDC'); await send(`Deposit ${amt} USDC to Hypercall`, router, 'deposit', [acct, H.USDC, a, true]);
-    await flushBatch(`Deposit ${amt} USDC to Hypercall`);
-    return 'Deposited.';
-  }
-  if (v === 'paradex') { window.open(OPT_APP.paradex, '_blank', 'noopener'); return 'Paradex deposits go through its bridge (Layerswap / Hyperlane): opened in a new tab.'; }
-}
-
-// ---------- positions (every venue that's set up) ----------
-async function optLoadPositions() {
-  if (!account) { op.pos = []; return; }
-  const out = [], n = x => x == null ? null : +x;
-  await Promise.all([...OPT_TRADE].filter(optReady).map(async v => { try {
-    if (v === 'derive') { const s = await deriveSession(), h = await OPTV.deriveHeaders(account, s.w), { subaccount_ids: ids = [] } = await OPTV.deriveCall('private/get_subaccounts', { wallet: account }, h);
-      for (const id of ids) for (const p of (await OPTV.deriveCall('private/get_positions', { subaccount_id: id }, await OPTV.deriveHeaders(account, s.w))).positions || [])
-        if (p.instrument_type === 'option' && +p.amount) out.push({ v, id: p.instrument_name, amt: +p.amount, entry: n(p.average_price), mark: n(p.mark_price), pnl: n(p.unrealized_pnl) }); }
-    if (v === 'aevo') { const a = optStore('aevo'), r = await OPTV.aevoCall('GET', '/positions', { creds: { key: a.key, secret: a.secret } });
-      for (const p of r.positions || []) if (p.instrument_type === 'OPTION') out.push({ v, id: p.instrument_name, iid: p.instrument_id, amt: (p.side === 'sell' ? -1 : 1) * +p.amount, entry: n(p.avg_entry_price), mark: n(p.mark_price), pnl: n(p.unrealized_pnl) }); }
-    if (v === 'paradex') { const r = await paradexGet('/positions');
-      for (const p of r.results || []) if (p.status === 'OPEN' && /-[CP]$/.test(p.market)) out.push({ v, id: p.market, amt: +p.size, entry: n(p.average_entry_price), mark: null, pnl: n(p.unrealized_pnl) }); }
-    if (v === 'hypercall') { const r = await OPTV.hcCall('GET', `/portfolio?wallet=${account.toLowerCase()}`);
-      for (const p of r.positions || []) if (+p.amount) out.push({ v, id: p.symbol, amt: +p.amount, entry: n(p.entry_price), mark: null, pnl: n(p.unrealized_pnl) });
-      optAcct.hypercall = { balance: n(r.available_balance) }; }
-  } catch (e) { console.warn('[options]', v, e.message); } }));
-  op.pos = out; op.posAt = Date.now();
-}
-async function optClose(p) {
-  const r = (op.chain?.rows || []).find(x => x.v === p.v && x.id === p.id) || { v: p.v, id: p.id, iid: p.iid };
-  const q = r.x || r.iid ? await optQuote(r) : {}, long = p.amt > 0, px = long ? q.bid : q.ask;
-  if (!px) return log(`${OPT_NAMES[p.v]} has no ${long ? 'bid' : 'offer'} for ${p.id} right now. Try again or use a limit order.`, 'bad');
-  if (!confirm(`${long ? 'Sell' : 'Buy back'} ${Math.abs(p.amt)} ${p.id} on ${OPT_NAMES[p.v]} at ${optPx(px)}?`)) return;
-  busy = true; renderOptions();
-  try { log(`Close ${p.id}: ${await optSend(r, { isBuy: !long, size: Math.abs(p.amt), price: px, ioc: true, reduce: true })}`, 'ok'); } catch (e) { log(e.message, 'bad'); }
-  busy = false; await optLoadPositions().catch(() => {}); renderOptions();
-}
-
-// ---------- render ----------
-async function renderOptions(fromTick) {
-  if (document.body.dataset.view !== 'options') { clearInterval(op.timer); op.timer = null; return; }
-  if (!op.timer) op.timer = setInterval(() => optTick(), 10000);
-  if (!op.idx && !op.loading) { op.loading = true; try { await optLoadIndex(); await optLoadChain(); } catch (e) { log('Options: ' + e.message, 'bad'); } op.loading = false; }
-  if (!op.idx) { $('opChain').innerHTML = '<p class="muted" style="padding:16px">Loading option chains from 5 venues…</p>'; return; }
-  renderOptHead(); renderOptChain(); renderOptTicket(); if (!fromTick) renderOptPositions();
-}
-async function optTick() {
-  if (document.body.dataset.view !== 'options' || document.visibilityState !== 'visible') return;
-  try { await optLoadChain(); if (op.sel) await optRefreshQuotes(); if (account && Date.now() - op.posAt > 30e3) await optLoadPositions(); renderOptions(true); renderOptPositions(); } catch (e) { console.warn('[options]', e.message); }
-}
-
-// Black-Scholes estimate (r = 0) for contracts whose venue gives IV but no price in the bulk feed (Hypercall, some Aevo)
-const optCdf = x => { const t = 1 / (1 + 0.2316419 * Math.abs(x)), d = 0.3989423 * Math.exp(-x * x / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return x > 0 ? 1 - p : p; };
-function optEst(r, S) {
-  if (r.mark) return r.mark; const T = (r.exp - Date.now() / 1000) / 31536000, v = r.iv; if (!(S > 0 && T > 0 && v > 0)) return null;
-  const d1 = (Math.log(S / r.k) + v * v * T / 2) / (v * Math.sqrt(T)), d2 = d1 - v * Math.sqrt(T);
-  return r.t === 'C' ? S * optCdf(d1) - r.k * optCdf(d2) : r.k * optCdf(-d2) - S * optCdf(-d1);
-}
-const DIRS = { C: ['Calls', 'profit if it goes up'], P: ['Puts', 'profit if it goes down'], both: ['Both', 'full chain'] };
-
-function renderOptHead() {
-  const us = op.idx.underlyings || [], idx = optIndexPx();
-  $('opUnders').innerHTML = us.map(x => `<button type="button" data-u="${esc(x.u)}" class="${x.u === op.u ? 'on' : ''}" title="On ${x.venues.map(v => OPT_NAMES[v]).join(', ')}">${esc(x.u)}</button>`).join('');
-  $('opSpot').innerHTML = idx ? `<span class="muted">${esc(op.u)} now</span> <b class="num">$${optPx(idx)}</b>` : '';
-  const dayRows = (op.chain?.rows || []).filter(r => optDay(r.exp) === op.day), cnt = v => dayRows.filter(r => r.v === v).length;
-  if (op.venue !== 'all' && !cnt(op.venue)) op.venue = 'all';
-  $('opVenue').innerHTML = `<button type="button" data-v="all" class="${op.venue === 'all' ? 'on' : ''}">All venues<small>${dayRows.length} contracts</small></button>`
-    + Object.keys(OPT_NAMES).map(v => { const n = cnt(v); return `<button type="button" data-v="${v}" class="${op.venue === v ? 'on' : ''}" ${n ? '' : 'disabled'} title="${n ? `${n} ${esc(op.u)} contracts on ${OPT_NAMES[v]} for this expiry` : `${OPT_NAMES[v]} doesn't list ${esc(op.u)} options for this expiry`}">${OPT_NAMES[v]}<small>${n ? n + ' contracts' : 'not listed'}</small></button>`; }).join('');
-  $('opDays').innerHTML = optDays().map(d => { const [a, b] = optDayLabel(d), n = new Set(optRows().filter(r => optDay(r.exp) === d).map(r => r.v)).size;
-    return `<button type="button" data-d="${d}" class="${d === op.day ? 'on' : ''}" ${n ? '' : 'disabled'} title="${n} venue${n === 1 ? '' : 's'}">${a}<small>${b === 'today' ? 'expires today' : 'in ' + b}</small></button>`; }).join('');
-  $('opDirs').innerHTML = Object.entries(DIRS).map(([k, [a, b]]) => `<button type="button" data-dir="${k}" class="${op.dir === k ? 'on' : ''}">${a}<small>${b}</small></button>`).join('');
-  const notes = Object.entries(op.chain?.errors || {}).map(([v, e]) => /loading/i.test(e) ? `${OPT_NAMES[v]} prices still loading…` : `${OPT_NAMES[v]} unavailable right now`);
-  $('opNote').textContent = notes.join(' · ');
-  const [dl] = op.day ? optDayLabel(op.day) : [''], u = esc(op.u);
-  $('opExplain').innerHTML = op.dir === 'P' ? `A <b>put</b> pays you if ${u} ends <b>below</b> the strike on ${dl}. <b>Buy at</b> is the cost of 1 contract (= 1 ${u}), and the most you can lose.`
-    : op.dir === 'C' ? `A <b>call</b> pays you if ${u} ends <b>above</b> the strike on ${dl}. <b>Buy at</b> is the cost of 1 contract (= 1 ${u}), and the most you can lose.`
-    : `Calls pay if ${u} ends above the strike on ${dl}; puts pay if it ends below. Red = price to buy, green = price you get if you sell.`;
+  const assets = op.index?.underlyings.length ? op.index.underlyings : [{ u: op.u }];
+  $('opUnders').innerHTML = assets.map(({ u }) => `<button type="button" data-u="${esc(u)}" class="${op.u === u ? 'on' : ''}">${esc(u)}</button>`).join('');
+  const spot = optIndexPx();
+  $('opSpot').textContent = spot ? `${op.u} $${optPx(spot)}` : '';
+  $('opDays').innerHTML = days.map(exp => `<button type="button" data-exp="${exp}" class="${op.exp === exp ? 'on' : ''}">${optDayLabel(optDay(exp))}</button>`).join('');
+  $('opDirs').innerHTML = Object.entries({ both: 'Calls & puts', C: 'Calls', P: 'Puts' }).map(([dir, label]) =>
+    `<button type="button" data-dir="${dir}" class="${dir === op.dir ? 'on' : ''}">${label}</button>`).join('');
+  $('opExplain').textContent = 'Derive · Select a bid to sell or an ask to buy.';
+  $('opNote').textContent = op.error ? 'Refresh failed. Retrying…' : op.partial ? 'Loading more expiries…'
+    : op.chains.has(op.u) ? 'Updated ' + new Date(op.chains.get(op.u).at).toLocaleTimeString() : '';
+  if (op.sel && !rows.some(row => row.id === op.sel.id)) op.sel = null;
+  renderOptChain();
+  if (!$('opTicket').contains(document.activeElement) || op.ticketAccount !== account || !op.sel) renderOptTicket();
+  renderOptPositions();
 }
 
 function renderOptChain() {
-  const rows = optRows().filter(r => optDay(r.exp) === op.day), idx = optIndexPx();
-  let ks = [...new Set(rows.map(r => r.k))].sort((a, b) => a - b);
-  if (!op.all && idx) { const near = ks.filter(k => Math.abs(k / idx - 1) <= 0.25); if (near.length >= 6) ks = near; }
-  const best = (k, t) => { const c = rows.filter(r => r.k === k && r.t === t), bid = c.filter(r => r.bid).sort((a, b) => b.bid - a.bid)[0], ask = c.filter(r => r.ask).sort((a, b) => a.ask - b.ask)[0];
-    return { c, bid, ask, iv: (ask || bid)?.iv ?? c.find(r => r.iv)?.iv, delta: c.find(r => r.delta != null)?.delta, est: c.map(r => optEst(r, idx)).find(x => x > 0) }; };
-  const cell = (b, side, k, t) => {
-    const r = side === 'buy' ? b.ask : b.bid, on = op.sel?.k === k && op.sel?.t === t && op.side === side, lbl = side === 'buy' ? 'Buy' : 'Sell';
-    if (!b.c.length) return '<span class="oq none">—</span>';
-    const more = b.c.length - 1, others = b.c.filter(x => x !== r).map(x => OPT_NAMES[x.v]).join(', ');
-    if (r) return `<button type="button" class="oq ${side} ${on ? 'on' : ''}" data-k="${k}" data-t="${t}" data-s="${side}" title="Best ${lbl.toLowerCase()} price: ${OPT_NAMES[r.v]}${more ? `. Also listed on ${others}: click to compare` : ''}">$${optPx(side === 'buy' ? r.ask : r.bid)}<i>${OPT_NAMES[r.v]}${more ? ` +${more}` : ''}</i></button>`;
-    if (side === 'sell') return `<button type="button" class="oq est ${on ? 'on' : ''}" data-k="${k}" data-t="${t}" data-s="sell" title="No live bid in the feed: click to check every venue">—<i>no bid yet</i></button>`;
-    return `<button type="button" class="oq est ${on ? 'on' : ''}" data-k="${k}" data-t="${t}" data-s="buy" title="No live offer in the feed. Estimated fair price from implied volatility; click to check every venue's live book.">${b.est ? '≈$' + optPx(b.est) : 'check'}<i>est. fair price</i></button>`;
-  };
-  const chance = d => d == null ? '—' : Math.round(Math.abs(+d) * 100) + '%', ivf = v => v ? Math.round(v * 100) + '%' : '—';
-  const spotRow = () => idx ? `<div class="och spot"><span>${esc(op.u)} is at $${optPx(idx)}</span></div>` : '';
-  let out, spotDone = false;
-  if (op.dir === 'both') {
-    out = `<div class="och head both"><span>Buy call</span><span>Sell call</span><b>Strike</b><span>Buy put</span><span>Sell put</span></div>` + ks.map(k => {
-      const c = best(k, 'C'), p = best(k, 'P'), sp = !spotDone && idx && k >= idx ? (spotDone = true, spotRow()) : '';
-      return sp + `<div class="och both"><span class="${idx && k < idx ? 'itm' : ''}">${cell(c, 'buy', k, 'C')}</span><span class="${idx && k < idx ? 'itm' : ''}">${cell(c, 'sell', k, 'C')}</span><b class="num">$${k.toLocaleString()}</b><span class="${idx && k > idx ? 'itm' : ''}">${cell(p, 'buy', k, 'P')}</span><span class="${idx && k > idx ? 'itm' : ''}">${cell(p, 'sell', k, 'P')}</span></div>`;
-    }).join('');
-  } else {
-    const t = op.dir;
-    out = `<div class="och head one"><b>Strike</b><span>Buy at</span><span>Sell at</span><span title="Where ${esc(op.u)} must be at expiry for a bought option to make money">Breakeven</span><span class="hide-sm" title="Rough odds it ends in the money (from delta)">Chance</span><span class="hide-sm" title="Implied volatility">IV</span></div>` + ks.map(k => {
-      const b = best(k, t), px = b.ask?.ask ?? b.est, be = px ? (t === 'C' ? k + px : k - px) : null, sp = !spotDone && idx && k >= idx ? (spotDone = true, spotRow()) : '';
-      return sp + `<div class="och one"><b class="num">$${k.toLocaleString()}</b><span>${cell(b, 'buy', k, t)}</span><span>${cell(b, 'sell', k, t)}</span>
-        <span class="num">${be ? '$' + optPx(be) : '—'}</span><span class="num hide-sm">${chance(b.delta)}</span><span class="num hide-sm muted">${ivf(b.iv)}</span></div>`;
-    }).join('');
+  const rows = optRows().filter(r => r.exp === op.exp);
+  const spot = optIndexPx();
+  const contracts = new Map(rows.map(row => [row.k + row.t, row]));
+  let strikes = [...new Set(rows.map(r => r.k))].sort((a, b) => a - b);
+  if (!op.all && spot) {
+    const near = strikes.filter(k => Math.abs(k / spot - 1) <= 0.25);
+    if (near.length >= 6) strikes = near;
   }
-  if (!spotDone && idx && ks.length) out += spotRow();
-  $('opChain').innerHTML = !ks.length ? '<p class="muted" style="padding:16px">No contracts for this expiry on the selected venue.</p>' : out;
-  $('opAllK').textContent = op.all ? 'Only strikes near the price' : 'Show all strikes';
-  const sp = document.querySelector('#opChain .spot');
-  if (!op.scrolled && sp) { sp.parentElement.scrollTop = sp.offsetTop - sp.parentElement.clientHeight / 2; op.scrolled = true; }
+  $('opAllK').textContent = op.all ? 'Nearby strikes' : 'Show all strikes';
+  if (!strikes.length) {
+    $('opChain').innerHTML = `<p class="empty">${op.error ? 'Derive is unavailable. Retrying…' : 'Loading Derive contracts…'}</p>`;
+    return;
+  }
+  function cell(row, side) {
+    if (!row) return '<span>—</span>';
+    const px = side === 'buy' ? row.ask : row.bid;
+    const active = row.id === op.sel?.id && op.side === side;
+    return `<button type="button" class="oq ${px ? side : 'est'} ${active ? 'on' : ''}" data-contract="${esc(row.id)}" data-side="${side}"
+      aria-label="${side} ${esc(row.id)} ${px ? '$' + px : 'limit order'}">${px ? '$' + optPx(px) : '—'}</button>`;
+  }
+  const both = op.dir === 'both';
+  let html = both
+    ? '<div class="och head both"><span>Call bid</span><span>Call ask</span><b>Strike</b><span>Put bid</span><span>Put ask</span></div>'
+    : '<div class="och head one"><b>Strike</b><span>Bid</span><span>Ask</span><span>Mark</span><span class="hide-sm">Delta</span><span class="hide-sm">IV</span></div>';
+  let marked = false;
+  for (const k of strikes) {
+    if (!marked && spot && k >= spot) {
+      html += `<div class="och spot"><span>${esc(op.u)} $${optPx(spot)}</span></div>`;
+      marked = true;
+    }
+    const strike = `<b class="num">$${optPx(k)}</b>`;
+    const prices = row => cell(row, 'sell') + cell(row, 'buy');
+    if (both) {
+      html += `<div class="och both">${prices(contracts.get(k + 'C'))}${strike}${prices(contracts.get(k + 'P'))}</div>`;
+    } else {
+      const row = contracts.get(k + op.dir);
+      html += `<div class="och one">${strike}${prices(row)}<span>${optPx(row?.mark)}</span>
+        <span class="hide-sm">${row?.delta?.toFixed(2) ?? '—'}</span><span class="hide-sm">${row?.iv ? pct(row.iv) : '—'}</span></div>`;
+    }
+  }
+  $('opChain').innerHTML = html;
+  const marker = $('opChain').querySelector('.spot');
+  if (!op.scrolled && marker) {
+    $('opChain').scrollTop = marker.offsetTop - $('opChain').clientHeight / 2;
+    op.scrolled = true;
+  }
+}
+
+async function optQuote(row) {
+  const t = await OPTV.deriveCall('public/get_ticker', { instrument_name: row.id });
+  const price = value => +value > 0 ? +value : null;
+  return { ...row, bid: price(t.b ?? t.best_bid_price), ask: price(t.a ?? t.best_ask_price),
+    bidSz: price(t.B ?? t.best_bid_amount), askSz: price(t.A ?? t.best_ask_amount), mark: +(t.M ?? t.mark_price) || row.mark };
+}
+async function refreshTicker() {
+  const row = op.sel;
+  if (!row) return;
+  try {
+    const updated = await optQuote(row);
+    if (op.sel !== row) return;
+    op.sel = updated;
+    op.quoteStatus = 'Live quote';
+    if (op.price == null) op.price = (op.side === 'buy' ? updated.ask : updated.bid) ?? '';
+  } catch {
+    if (op.sel !== row) return;
+    op.quoteStatus = 'Live quote unavailable. Showing the last snapshot.';
+  }
+  if (ladderOpen() && !$('opTicket').contains(document.activeElement)) renderOptTicket();
+}
+
+function selectContract(row, side) {
+  op.sel = row;
+  op.side = side;
+  op.price = null;
+  op.quoteStatus = 'Refreshing quote…';
+  renderOptChain();
+  renderOptTicket();
+  refreshTicker();
+}
+
+function deriveReady() {
+  const session = account && optStore('derive');
+  return session?.key && session.exp > Date.now() / 1000 + 3600;
 }
 
 function renderOptTicket() {
-  const t = $('opTicket');
-  if (!op.sel) { t.innerHTML = `<div class="ticket-body"><h3 class="op-how">How it works</h3><ol class="op-steps">
-      <li><b>Pick an asset and expiry</b> on the left.</li><li><b>Choose a direction:</b> calls if you think it goes up, puts if down.</li>
-      <li><b>Click a price.</b> Vess checks that exact option on every venue and picks the cheapest to buy (or the best to sell).</li>
-      <li><b>Confirm.</b> The first time on a venue, your wallet approves it once.</li></ol>${optVenueStatus()}</div>`; optWireStatus(); return; }
-  const { k, t: ty } = op.sel, buy = op.side === 'buy', qs = Object.values(op.quotes), best = optBest(), loading = op.qFor !== op.sel.key;
-  if (!op.pick || !op.quotes[op.pick] || op.autoPick) { op.pick = best?.v || qs[0]?.v || null; op.autoPick = true; }
-  const r = op.quotes[op.pick], live = r && (buy ? r.ask : r.bid), est = r && optEst(r, optIndexPx()), size = +$('opSize')?.value || op.size || 1, px = +$('opPx')?.value || (live || (est ? +est.toPrecision(4) : 0));
-  const [dl] = optDayLabel(op.day), title = `${op.u} ${dl} ${k.toLocaleString()} ${ty === 'C' ? 'Call' : 'Put'}`;
-  const be = ty === 'C' ? k + (px || 0) : k - (px || 0), prem = (px || 0) * size;
-  t.innerHTML = `<div class="ticket-body">
-    <div class="op-title"><b>${esc(title)}</b><button type="button" class="link" id="opClear">Clear</button></div>
-    <div class="seg pp-sidebar" id="opSide" style="width:100%;margin:10px 0"><button type="button" data-v="buy" class="${buy ? 'on' : ''}" style="flex:1">Buy</button><button type="button" data-v="sell" class="${buy ? '' : 'on'}" style="flex:1">Sell</button></div>
-    <div class="op-quotes">${loading && !qs.length ? '<p class="muted">Reading live books…</p>' : qs.sort((a, b) => (OPT_TRADE.has(b.v) - OPT_TRADE.has(a.v)) || ((buy ? a.ask ?? 1e18 : -(a.bid ?? -1)) - (buy ? b.ask ?? 1e18 : -(b.bid ?? -1)))).map(q => `
-      <button type="button" class="oqv ${q.v === op.pick ? 'on' : ''} ${OPT_TRADE.has(q.v) ? '' : 'ext'}" data-pick="${q.v}">
-        <span>${best?.v === q.v ? '★ ' : ''}<b>${OPT_NAMES[q.v]}</b>${OPT_TRADE.has(q.v) ? '' : ' ↗'}</span>
-        <span class="num">${optPx(q.bid)}<small>${q.bidSz ? ' × ' + q.bidSz : ''}</small></span><span class="num">${optPx(q.ask)}<small>${q.askSz ? ' × ' + q.askSz : ''}</small></span>
-        <span class="num muted">${q.iv ? (q.iv * 100).toFixed(1) + '%' : ''}</span></button>`).join('')}
+  op.ticketAccount = account;
+  const row = op.sel;
+  const buy = op.side === 'buy';
+  const px = row && (buy ? row.ask : row.bid);
+  const form = row ? `
+    <div class="op-title"><b>${esc(row.id)}</b><button class="link" id="opClear">Clear</button></div>
+    <div class="seg pp-sidebar" id="opSide" style="width:100%;margin:12px 0">
+      <button data-side="buy" class="${buy ? 'on' : ''}">Buy</button><button data-side="sell" class="${buy ? '' : 'on'}">Sell</button>
+    </div>
+    <div class="op-quotes"><div class="oqv"><span>Derive</span><span>${optPx(row.bid)}</span><span>${optPx(row.ask)}</span><span>${row.iv ? pct(row.iv) : '—'}</span></div>
       <div class="oqv head"><span>Venue</span><span>Bid</span><span>Ask</span><span>IV</span></div></div>
-    ${Object.keys(OPT_NAMES).filter(v => !op.quotes[v] && !loading).map(v => `<div class="oqv none"><span>${OPT_NAMES[v]}</span><span class="muted" style="grid-column:2 / -1;text-align:left">doesn't list this strike/expiry</span></div>`).join('')}
-    <div class="field"><label for="opSize">Contracts <span class="muted">(1 = 1 ${esc(op.u)})</span></label><div class="box"><input id="opSize" type="number" min="0" step="any" value="${size}" inputmode="decimal"><span class="unit">${esc(op.u)}</span></div></div>
-    <div class="field"><label for="opPx"><span>Limit price (USD per contract)</span><button type="button" class="link" id="opBestPx">Best</button></label><div class="box"><input id="opPx" type="number" min="0" step="any" value="${px ? +px.toFixed(4) : ''}" inputmode="decimal"><span class="unit">USD</span></div></div>
-    ${r && !live ? `<p class="op-warn">No one is ${buy ? 'selling' : 'buying'} this on ${OPT_NAMES[op.pick]} right now. Your order will wait on the book at your price${est ? ` (fair value ≈ $${optPx(est)})` : ''} until someone takes it.</p>` : ''}
-    <label class="sw"><input type="checkbox" id="opIoc" ${op.gtc || (r && !live) ? '' : 'checked'}><i></i>Fill now or cancel (IOC)</label>
-    <dl class="facts"><div><dt>${buy ? 'You pay' : 'You receive'}</dt><dd class="num">${money(prem)}</dd></div><div><dt>Breakeven at expiry</dt><dd class="num">${px ? '$' + optPx(be) : '—'}</dd></div>
-      <div><dt>${buy ? 'Max loss' : 'Max loss'}</dt><dd class="num ${buy ? '' : 'dn'}">${buy ? money(prem) : ty === 'C' ? 'unlimited' : money(Math.max(0, (k - (px || 0)) * size))}</dd></div>
-      <div><dt>Delta</dt><dd class="num">${r?.delta != null ? (+r.delta * (buy ? 1 : -1) * size).toFixed(3) : '—'}</dd></div></dl>
-    <button class="cta" id="opGo" type="button"></button>
-    <p class="fine" id="opFine"></p>
-    ${optVenueStatus()}</div>`;
-  const go = $('opGo'), v = op.pick, ready = v && optReady(v);
-  go.className = 'cta';
-  go.disabled = busy || !r || (OPT_TRADE.has(v) && ready && !(size > 0 && +$('opPx').value > 0));
-  go.textContent = busy ? 'Waiting…' : !account ? 'Connect wallet' : !r ? 'No venue lists this' : !OPT_TRADE.has(v) ? `Open ${OPT_NAMES[v]} ↗` : !ready ? `Set up ${OPT_NAMES[v]} (one time)` : `${buy ? 'Buy' : 'Sell'} ${size} on ${OPT_NAMES[v]}`;
-  go.onclick = !account ? connect : !OPT_TRADE.has(v) ? () => window.open(OPT_APP[v], '_blank', 'noopener') : !ready ? () => optDoSetup(v) : optPlace;
-  $('opFine').textContent = !r ? '' : `${OPT_NAMES[v]}: European, cash-settled in USDC at expiry. ${v === 'callput' ? 'Prices are the pool\'s indicative quotes.' : buy ? 'Buying needs the premium as margin.' : 'Selling needs margin on the venue.'} No Vess fee.`;
-  $('opClear').onclick = () => { op.sel = null; op.quotes = {}; renderOptions(); };
-  document.querySelectorAll('#opSide button').forEach(b => b.onclick = () => { op.side = b.dataset.v; op.autoPick = true; $('opPx').value = ''; renderOptTicket(); renderOptChain(); });
-  document.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { op.pick = b.dataset.pick; op.autoPick = false; const q = op.quotes[op.pick]; $('opPx').value = q && (buy ? q.ask : q.bid) || ''; renderOptTicket(); });
-  $('opBestPx').onclick = () => { const q = op.quotes[op.pick]; if (q) { $('opPx').value = (buy ? q.ask : q.bid) || ''; renderOptTicket(); } };
-  $('opSize').oninput = () => { op.size = +$('opSize').value; renderOptTicketFacts(); }; $('opPx').oninput = renderOptTicketFacts;
-  $('opIoc').onchange = e => { op.gtc = !e.target.checked; };
-  optWireStatus();
+    <p class="fine">${op.quoteStatus}</p>
+    <div class="field"><label for="opSize">Contracts (${esc(row.u)})</label><div class="box"><input id="opSize" type="number" min="${row.x.min}" step="${row.x.step}" value="${op.size ?? 1}"></div></div>
+    <div class="field"><label for="opPx">Limit price (USD)<button class="link" id="opBestPx" ${px ? '' : 'disabled'}>Best</button></label>
+      <div class="box"><input id="opPx" type="number" min="${row.x.tick}" step="${row.x.tick}" value="${op.price ?? px ?? ''}"></div></div>
+    <label class="sw"><input id="opIoc" type="checkbox" ${op.ioc ? 'checked' : ''}>Fill now or cancel (IOC)</label>
+    <dl class="facts" id="opFacts"></dl>
+    <button class="cta" id="opGo"></button>` :
+    '<h3 class="op-how">Derive order ticket</h3><p class="muted">Choose a strike and select a bid or ask to preview your order.</p>';
+  $('opTicket').innerHTML = `<div class="ticket-body">${form}
+    ${account ? `<div class="op-accts"><div class="ovs"><b>Derive account</b>${deriveReady() ? 'Ready' : '<button class="btn btn-sm" id="opSetup">Set up</button>'}</div>
+    <div class="row"><input type="number" id="opDepAmt" aria-label="USDC deposit" placeholder="USDC" min="10"><button class="btn btn-sm" id="opDeposit">Deposit</button></div>
+    <button type="button" class="link fund-link" id="deriveWithdraw">Withdraw USDC</button>
+    <p class="fine">Fund from any supported EVM network. At least 10 USDC must reach the ${esc(op.u)} options account.</p></div>` : ''}</div>`;
+  if (account) {
+    if ($('opSetup')) $('opSetup').onclick = () => deriveAction(setupDerive);
+    $('deriveWithdraw').onclick = () => openWithdrawal('derive');
+    $('opDeposit').disabled = busy || !optRows().length;
+    $('opDeposit').onclick = () => openFunding(Funding.derive(optRows()[0]), $('opDepAmt').value);
+  }
+  if (!row) return;
+  $('opClear').onclick = () => { op.sel = null; renderLadder(); };
+  $('opSide').onclick = e => { if (e.target.dataset.side) selectContract(row, e.target.dataset.side); };
+  $('opBestPx').onclick = () => { op.price = px; $('opPx').value = px; updateFacts(); };
+  $('opIoc').onchange = e => { op.ioc = e.target.checked; };
+  function updateFacts() {
+    const size = +$('opSize').value, price = +$('opPx').value;
+    const premium = price * size;
+    const call = row.t === 'C';
+    const breakeven = row.k + (call ? price : -price);
+    const loss = buy ? money(premium) : call ? 'Unlimited' : money(Math.max(0, breakeven * size));
+    $('opFacts').innerHTML = `<div><dt>Premium ${buy ? 'paid' : 'received'}</dt><dd>${money(premium)}</dd></div>
+      <div><dt>Breakeven</dt><dd>${price ? money(breakeven) : '—'}</dd></div><div><dt>Max loss</dt><dd>${loss}</dd></div>
+      <div><dt>Delta</dt><dd>${row.delta == null ? '—' : (row.delta * size * (buy ? 1 : -1)).toFixed(3)}</dd></div>`;
+    const go = $('opGo');
+    go.textContent = busy ? 'Waiting…' : !account ? 'Connect wallet' : !deriveReady() ? 'Set up Derive' : `${buy ? 'Buy' : 'Sell'} on Derive`;
+    go.disabled = busy || (account && deriveReady() && (!size || !price || !$('opSize').validity.valid || !$('opPx').validity.valid));
+    go.onclick = !account ? connect : !deriveReady() ? () => deriveAction(setupDerive)
+      : () => deriveAction(() => optSend(row, { isBuy: buy, size, price, ioc: op.ioc }));
+  }
+  $('opSize').oninput = e => { op.size = e.target.value; updateFacts(); };
+  $('opPx').oninput = e => { op.price = e.target.value; updateFacts(); };
+  updateFacts();
 }
-let optFactsT = 0; function renderOptTicketFacts() { clearTimeout(optFactsT); optFactsT = setTimeout(() => { const a = document.activeElement?.id; renderOptTicket(); if (a) { const el = $(a); el?.focus(); el?.setSelectionRange?.(9e9, 9e9); } }, 350); }
 
-function optVenueStatus() {
-  if (!account) return '';
-  const chips = [...OPT_TRADE].map(v => { const ready = optReady(v);
-    return `<div class="ovs"><span><b>${OPT_NAMES[v]}</b> <small class="${ready ? 'up' : 'muted'}">${ready ? 'ready' : v === 'paradex' && optStore('paradex-seen') ? 'sign in' : 'not set up'}</small></span>
-      <span>${ready ? '' : `<button type="button" class="btn btn-sm" data-setup="${v}">${v === 'paradex' && optStore('paradex-seen') ? 'Sign in' : 'Set up'}</button>`}<button type="button" class="btn btn-sm" data-dep="${v}">Deposit</button></span></div>`; }).join('');
-  const n = [...OPT_TRADE].filter(optReady).length;
-  return `<details class="op-accts" ${op.acctOpen ? 'open' : ''} ontoggle="op.acctOpen = this.open"><summary>Venue accounts <span class="muted">· ${n} of ${OPT_TRADE.size} ready</span></summary>${chips}
-    <div class="row" id="opDepRow" hidden><input id="opDepAmt" type="number" min="0" step="any" placeholder="USDC" inputmode="decimal" aria-label="USDC to deposit"><button class="btn btn-sm" type="button" id="opDepGo">Deposit</button></div>
-    <p class="fine" id="opDepNote"></p></details>`;
+
+async function deriveAction(action) {
+  if (busy) return;
+  busy = true;
+  try {
+    const result = await action();
+    log(result || 'Derive is ready.', 'ok');
+    await optLoadPositions();
+  } catch (e) { log(e.shortMessage || e.message, 'bad'); }
+  finally {
+    busy = false;
+    if (ladderOpen()) { renderOptTicket(); renderOptPositions(); }
+  }
 }
-function optWireStatus() {
-  document.querySelectorAll('[data-setup]').forEach(b => b.onclick = () => optDoSetup(b.dataset.setup));
-  document.querySelectorAll('[data-dep]').forEach(b => b.onclick = () => {
-    op.depV = b.dataset.dep; $('opDepRow').hidden = false; $('opDepAmt').focus();
-    const r = (op.chain?.rows || []).find(x => x.v === 'derive' && x.x);
-    $('opDepNote').textContent = { derive: `USDC on Ethereum → your Derive ${r?.x?.cur || op.u} options account (min $10). Each underlying group has its own account.`, aevo: 'USDC on Ethereum → Aevo\'s bridge (a few minutes).',
-      paradex: 'Opens Paradex\'s bridge (Layerswap / Hyperlane) in a new tab.', hypercall: 'USDC on HyperEVM → your Hypercall account (created on first deposit; needs a little HYPE for gas + account fee). Use Swap & Bridge to get USDC on HyperEVM.' }[op.depV];
-  });
-  if ($('opDepGo')) $('opDepGo').onclick = async () => {
-    busy = true; try {
-      const v = op.depV, r = (op.chain?.rows || []).find(x => x.v === 'derive' && x.u === op.u) || (op.chain?.rows || []).find(x => x.v === 'derive');
-      if (v === 'derive' && !r) throw new Error(`Derive doesn't list ${op.u} options.`);
-      log(await optDeposit(v, +$('opDepAmt').value, r), 'ok');
-    } catch (e) { log(e.shortMessage || e.message, 'bad'); } busy = false; renderOptTicket();
-  };
+
+async function optLoadPositions() {
+  const wallet = account;
+  if (!wallet || !deriveReady() || op.reading === wallet) return;
+  op.reading = wallet;
+  const positions = [];
+  try {
+    const session = await deriveSession();
+    const headers = () => OPTV.deriveHeaders(wallet, session.w);
+    const { subaccount_ids: ids } = await OPTV.deriveCall('private/get_subaccounts', { wallet }, await headers());
+    for (const id of ids) {
+      const result = await OPTV.deriveCall('private/get_positions', { subaccount_id: id }, await headers());
+      for (const p of result.positions || []) {
+        if (p.instrument_type !== 'option' || !+p.amount) continue;
+        positions.push({ id: p.instrument_name, subaccount: id, amt: +p.amount, entry: p.average_price,
+          mark: p.mark_price, pnl: p.unrealized_pnl == null ? null : +p.unrealized_pnl });
+      }
+    }
+    if (account !== wallet) return;
+    op.pos = positions;
+    op.posFor = wallet;
+    op.posAt = Date.now();
+    op.posError = false;
+  } catch { op.posError = true; }
+  finally { if (op.reading === wallet) op.reading = null; }
 }
-async function optDoSetup(v) {
-  if (!account) return connect();
-  busy = true; renderOptTicket();
-  try { await OPT_SETUP[v](); if (v === 'paradex') optStore('paradex-seen', 1); log(`${OPT_NAMES[v]} is ready. Orders now go through without wallet pop-ups.`, 'ok'); await optLoadPositions().catch(() => {}); }
-  catch (e) { log(e.shortMessage || e.message, 'bad'); }
-  busy = false; renderOptions();
-}
-async function optPlace() {
-  const r = op.quotes[op.pick], buy = op.side === 'buy', size = +$('opSize').value, price = +$('opPx').value;
-  busy = true; renderOptTicket();
-  try { log(`${buy ? 'Buy' : 'Sell'} ${size} ${r.id} on ${OPT_NAMES[r.v]} at $${price}…`); log(`${OPT_NAMES[r.v]}: ${await optSend(r, { isBuy: buy, size, price, ioc: $('opIoc').checked })}`, 'ok'); }
-  catch (e) { log(e.shortMessage || e.message, 'bad'); }
-  busy = false; await Promise.all([optRefreshQuotes(), optLoadPositions()]).catch(() => {}); renderOptions();
+
+async function optClose(p) {
+  const row = optRows().find(r => r.id === p.id);
+  if (!row) throw new Error('Select the underlying for this position in the ladder first.');
+  const quote = await optQuote(row);
+  const isBuy = p.amt < 0, price = isBuy ? quote.ask : quote.bid;
+  if (!price) throw new Error('No matching quote on Derive right now.');
+  if (!confirm(`Close ${Math.abs(p.amt)} ${p.id} at $${price} on Derive?`)) return 'Close cancelled.';
+  return optSend(row, { isBuy, size: Math.abs(p.amt), price, ioc: true, reduce: true, subaccount: p.subaccount });
 }
 
 function renderOptPositions() {
-  const rows = op.pos;
-  $('opPosNote').textContent = account ? [...OPT_TRADE].filter(optReady).map(v => OPT_NAMES[v]).join(', ') || 'set up a venue to see positions' : '';
-  $('opPos').innerHTML = !account ? '<p class="muted" style="padding:16px 20px">Connect your wallet to see your options on every venue.</p>'
-    : !rows.length ? '<p class="muted" style="padding:16px 20px">No open options positions on your set-up venues.</p>'
-    : `<div class="table-wrap"><table><thead><tr><th>Contract</th><th>Venue</th><th class="r">Size</th><th class="r hide-sm">Entry</th><th class="r hide-sm">Mark</th><th class="r">PnL</th><th></th></tr></thead><tbody>${rows.map((p, i) => `<tr>
-      <td><b>${esc(p.id)}</b> <span class="side-tag ${p.amt > 0 ? 'long' : 'short'}">${p.amt > 0 ? 'LONG' : 'SHORT'}</span></td><td>${OPT_NAMES[p.v]}</td>
-      <td class="r num">${Math.abs(p.amt)}</td><td class="r num hide-sm">${optPx(p.entry)}</td><td class="r num hide-sm">${optPx(p.mark)}</td>
-      <td class="r num ${p.pnl >= 0 ? 'up' : 'dn'}">${p.pnl == null ? '—' : (p.pnl >= 0 ? '+' : '') + money(p.pnl)}</td>
-      <td class="r"><button class="btn btn-sm" data-oc="${i}" ${busy ? 'disabled' : ''}>Close</button></td></tr>`).join('')}</tbody></table></div>`;
-  document.querySelectorAll('[data-oc]').forEach(b => b.onclick = () => optClose(op.pos[+b.dataset.oc]));
+  const rows = account && account === op.posFor ? op.pos : [];
+  $('opPosNote').textContent = account && op.posError ? 'Could not refresh positions' : '';
+  const message = !account ? 'Connect your wallet to see Derive positions.' : !deriveReady() ? 'Set up Derive to see positions.'
+    : op.reading ? 'Loading positions…' : 'No open Derive options.';
+  $('opPos').innerHTML = !rows.length ? `<p class="empty">${message}</p>` :
+    `<div class="table-wrap"><table><thead><tr><th>Contract</th><th>Size</th><th>Entry</th><th>Mark</th><th>PnL</th><th></th></tr></thead>
+    <tbody>${rows.map((p, i) => `<tr><td>${esc(p.id)}</td><td>${p.amt}</td><td>${optPx(p.entry)}</td><td>${optPx(p.mark)}</td>
+      <td>${p.pnl == null ? '—' : money(p.pnl)}</td><td><button class="btn btn-sm" data-close-option="${i}" ${busy ? 'disabled' : ''}>Close</button></td></tr>`).join('')}</tbody></table></div>`;
+  $('opPos').querySelectorAll('[data-close-option]').forEach(b => b.onclick = () => deriveAction(() => optClose(rows[+b.dataset.closeOption])));
 }
 
-// ---------- wiring ----------
-$('opUnders').onclick = async e => { const b = e.target.closest('[data-u]'); if (!b) return; op.u = b.dataset.u; op.sel = null; op.quotes = {}; op.scrolled = false; op.venue = 'all';
-  $('opChain').innerHTML = '<p class="muted" style="padding:16px">Loading…</p>'; try { await optLoadChain(true); } catch (er) { log(er.message, 'bad'); } renderOptions(); };
-$('opVenue').onclick = e => { const b = e.target.closest('[data-v]'); if (!b || b.disabled) return; op.venue = b.dataset.v; op.scrolled = false; renderOptions(); };
-$('opDirs').onclick = e => { const b = e.target.closest('[data-dir]'); if (!b) return; op.dir = b.dataset.dir; op.scrolled = false; renderOptions(); };
-$('opDays').onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; op.day = b.dataset.d; op.sel = null; op.quotes = {}; op.scrolled = false; renderOptions(); };
+$('opRefresh').onclick = async () => { await optLoadPositions(); renderOptPositions(); };
+$('opUnders').onclick = e => {
+  const button = e.target.closest('[data-u]');
+  if (!button) return;
+  op.u = button.dataset.u;
+  op.sel = null;
+  op.scrolled = false;
+  renderLadder();
+  loadLadder();
+};
+$('opDays').onclick = e => {
+  const button = e.target.closest('[data-exp]');
+  if (!button) return;
+  op.exp = +button.dataset.exp;
+  op.sel = null;
+  op.scrolled = false;
+  renderLadder();
+};
+$('opDirs').onclick = e => {
+  const button = e.target.closest('[data-dir]');
+  if (!button) return;
+  op.dir = button.dataset.dir;
+  op.sel = null;
+  renderLadder();
+};
 $('opAllK').onclick = () => { op.all = !op.all; op.scrolled = false; renderOptChain(); };
-$('opChain').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return;
-  const k = +b.dataset.k, t = b.dataset.t; op.side = b.dataset.s; op.autoPick = true;
-  if (op.sel?.key !== optKey(k, t)) { op.sel = { k, t, key: optKey(k, t) }; op.quotes = {}; }
-  if ($('opPx')) $('opPx').value = '';
-  renderOptChain(); renderOptTicket(); optRefreshQuotes(); };
-$('opRefresh').onclick = async () => { await optLoadPositions().catch(e => log(e.message, 'bad')); renderOptPositions(); };
-$('opLinks').innerHTML = OPT_LINKS.map(([n, u, d]) => `<a href="${u}" target="_blank" rel="noopener" class="vchip ext" title="${esc(d)}">${n} ↗ <small class="muted">${esc(d)}</small></a>`).join('');
-renderOptions(); // the page may already be on #options when this script loads
+$('opChain').onclick = e => {
+  const button = e.target.closest('[data-contract]');
+  if (!button) return;
+  const row = optRows().find(r => r.id === button.dataset.contract);
+  if (!row) return;
+  op.ioc = true;
+  selectContract(row, button.dataset.side);
+  if (matchMedia('(max-width:1100px)').matches) $('opTicket').scrollIntoView({ block: 'center' });
+};
+
+loadRysk();
+loadLadder();
+renderOptions();

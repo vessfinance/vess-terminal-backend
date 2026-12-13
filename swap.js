@@ -40,11 +40,14 @@ async function swInit() {
 
 // balances via the chain's public RPC (from LI.FI's chain list), so no network switch is needed to see them
 async function balanceOf(side) {
-  const { chainId, token } = sw[side]; if (!account || !token) return null;
+  return tokenBalance(sw[side].chainId, sw[side].token);
+}
+async function tokenBalance(chainId, token) {
+  if (!account || !token) return null;
   const k = `${account}:${chainId}:${token.address}`; if (k in sw.bal) return sw.bal[k];
   const url = chainOf(chainId)?.metamask?.rpcUrls?.[0]; if (!url) return null;
   try {
-    const p = FORK && chainId === 1 ? new ethers.BrowserProvider(window.ethereum) : new ethers.JsonRpcProvider(url, chainId, { staticNetwork: true }); // fork: Ethereum is the local anvil
+    const p = FORK && chainId === 1 ? new ethers.BrowserProvider(walletProvider()) : new ethers.JsonRpcProvider(url, chainId, { staticNetwork: true }); // fork: Ethereum is the local anvil
     const raw = isNative(token) ? await p.getBalance(account) : await new ethers.Contract(token.address, ERC20, p).balanceOf(account);
     p.destroy?.(); return (sw.bal[k] = +ethers.formatUnits(raw, token.decimals));
   } catch { return null; }
@@ -73,11 +76,11 @@ function requote() {
 // switch the wallet to a chain, adding it from LI.FI's metadata if the wallet doesn't know it
 async function swChain(id) {
   if (FORK && id === 1) return switchChain(1);
-  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + id.toString(16) }] }); }
+  try { await walletProvider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + id.toString(16) }] }); }
   catch (e) {
     if (e.code === 4001) throw new Error('Network switch rejected in the wallet.');
     const mm = chainOf(id)?.metamask; if (!mm) throw e;
-    await window.ethereum.request({ method: 'wallet_addEthereumChain', params: [mm] });
+    await walletProvider().request({ method: 'wallet_addEthereumChain', params: [mm] });
   }
 }
 
@@ -161,7 +164,9 @@ async function renderSwap() {
         <div><dt>Slippage limit</dt><dd>${+(sw.slip * 100).toFixed(2)}%</dd></div>
       </dl>${trackHtml}`;
 
+  const owner = account;
   const [fb, tb] = await Promise.all([balanceOf('from'), balanceOf('to')]);
+  if (owner !== account) return;
   $('swFromBal').textContent = fb != null ? `Balance ${fmtAmt(fb)}` : ''; $('swToBal').textContent = tb != null ? `Balance ${fmtAmt(tb)}` : '';
   $('swMax').hidden = fb == null;
   if (account && fb != null && amt > fb + 1e-12 && !busy) { go.disabled = true; go.textContent = `Not enough ${f.symbol} (you have ${fmtAmt(fb)})`; }

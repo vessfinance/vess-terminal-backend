@@ -14,7 +14,7 @@ const app = createApp();
 // Legacy single-page frontend (index.html + feature scripts) until the Vite app replaces it. Only these files are served.
 if (config.STATIC_DIR) {
   const root = resolve(config.STATIC_DIR);
-  const files = /^\/((index\.html)|((lev|lend|home|hl|perps|swap|pt|fixed|venues|options|optvenues)\.js)|(designs\/[\w-]+\.html))?$/;
+  const files = /^\/((index\.html|vess-logo\.jpg|coin-(usdc|fluid|eth)\.png)|((lev|lend|wallet|home|portfolio|hl|perps|swap|pt|fixed|venues|options|optvenues|rysk|funding|withdraw)\.js)|(designs\/[\w-]+\.html))?$/;
   app.get('*', async (c, next) => (files.test(c.req.path) ? serveStatic({ root, rewriteRequestPath: p => (p === '/' ? '/index.html' : p) })(c, next) : next()));
   log.info('serving legacy frontend', { root });
 }

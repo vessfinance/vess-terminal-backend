@@ -30,6 +30,23 @@ describe('swr cache', () => {
   it('surfaces the error when there is nothing to serve', async () => {
     await expect(swr('t4', 1000, async () => { throw new Error('boom'); }).get()).rejects.toThrow('boom');
   });
+  it('retries optional feeds after the cooldown even if the loader threw synchronously', async () => {
+    vi.useFakeTimers();
+    try {
+      const load = vi.fn(async () => 42).mockImplementationOnce(() => { throw new Error('down'); });
+      const cache = swr('optional', 60_000, load);
+      expect(cache.read()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(cache.status()).toMatchObject({ refreshing: false, lastError: 'down' });
+      expect(cache.read()).toBeUndefined();
+      expect(load).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(cache.read()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cache.read()?.value).toBe(42);
+      expect(cache.status().lastError).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 describe('ttlMap', () => {

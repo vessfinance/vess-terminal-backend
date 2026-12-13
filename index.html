@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/vess-logo.jpg">
 <title>Vess · Borrow, lend, loop and trade across DeFi</title>
+<link rel="preload" href="/api/options/rysk" as="fetch" crossorigin>
+<link rel="preload" href="/api/options" as="fetch" crossorigin>
+<link rel="preload" href="/api/options?u=ETH" as="fetch" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -12,13 +16,13 @@
 <style>
   :root {
     color-scheme: dark;
-    --bg:#070504; --panel:#0e0b09; --panel2:rgba(255,255,255,.045); --line:rgba(255,255,255,.065); --line2:rgba(255,255,255,.1);
-    --surface:linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.012) 38%, rgba(255,255,255,.008)), #0d0a08;
-    --lift:inset 0 1px 0 rgba(255,255,255,.07), 0 1px 2px rgba(0,0,0,.5), 0 30px 70px -30px rgba(0,0,0,.95);
-    --fg:#f3e9df; --fg2:#bfae9f; --mute:#7f6e60;
-    --ember:#ff6a1a; --flame:linear-gradient(95deg,#ffc045 0%,#ff7a1a 45%,#e8361b 100%);
-    --glow:inset 0 1px 0 rgba(255,255,255,.35), 0 0 0 1px rgba(255,120,40,.5), 0 12px 36px -10px rgba(255,90,20,.6);
-    --safe:#f1d9b5; --ok:#ffc045; --risky:#ff7a1a; --over:#ff3b2f; /* one heat scale: cream → amber → ember → red */
+    --bg:#242324; --panel:#302f30; --panel2:rgba(255,255,255,.045); --line:rgba(244,255,249,.085); --line2:rgba(244,255,249,.15);
+    --surface:linear-gradient(150deg,#343435,#302f30 75%);
+    --lift:0 5px 16px -8px rgba(0,0,0,.22);
+    --fg:#fcfbfa; --fg2:#d2d6d3; --mute:#acb3b0;
+    --sage:#5e957d; --accent:#9adbbc; --accent-fill:linear-gradient(105deg,#b4e8cd,#85c5a9);
+    --glow:0 2px 8px rgba(0,0,0,.12);
+    --safe:#a3dfc5; --ok:#a2c7e8; --risky:#f1d69e; --over:#ff8897;
     --display:'Bricolage Grotesque', system-ui, sans-serif; --mono:'JetBrains Mono', ui-monospace, monospace;
   }
   * { box-sizing:border-box; }
@@ -26,34 +30,41 @@
   html { -webkit-text-size-adjust:100%; }
   body { margin:0; color:var(--fg); font:15px/1.5 var(--display); -webkit-font-smoothing:antialiased;
     background:var(--bg); min-height:100vh; }
-  body::before, body::after { content:''; position:fixed; inset:0; pointer-events:none; z-index:-1; }
-  body::before { background:
-      radial-gradient(1000px 380px at 50% -200px, rgba(255,112,40,.15), transparent 72%),
-      radial-gradient(600px 240px at 50% -120px, rgba(255,170,80,.08), transparent 70%),
-      radial-gradient(140% 90% at 50% 40%, transparent 55%, rgba(0,0,0,.75) 100%); }
-  body::after { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); opacity:.035; }
+  body::before { content:''; position:fixed; inset:0; pointer-events:none; z-index:-1;
+    background:radial-gradient(1050px 650px at 80% -15%, rgba(94,149,125,.15), transparent 80%); }
   .wrap { max-width:1320px; margin:0 auto; padding:0 28px; }
   button, input, select { font:inherit; color:inherit; }
   button { cursor:pointer; } button:disabled { cursor:not-allowed; }
   .num { font-family:var(--mono); font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
   .muted { color:var(--mute); }
-  .fire { background:var(--flame); -webkit-background-clip:text; background-clip:text; color:transparent; }
-  :focus-visible { outline:2px solid var(--ember); outline-offset:2px; }
+  .fire { background:var(--accent-fill); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 
   /* sidebar: one link per product area; new areas (perps, yields…) slot in as links + a data-on section */
   :root { --side:236px; }
   .logo { font-weight:800; font-size:22px; letter-spacing:-.03em; display:flex; align-items:center; gap:2px; }
-  .logo b { font-weight:800; }
+  .logo img { border-radius:50%; margin-right:6px; }
   .side { position:fixed; inset:0 auto 0 0; z-index:40; width:var(--side); display:flex; flex-direction:column; padding:20px 14px;
-    border-right:1px solid var(--line); background:linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.008)), #0a0705; }
-  .side .logo { padding:4px 10px 18px; }
+    border-right:1px solid var(--line); background:#2b292a; }
+  .side .logo { padding:0 4px 20px; font-size:25px; }
   .side-nav { display:flex; flex-direction:column; gap:2px; }
   .side-nav .grp { font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; color:var(--mute); padding:16px 10px 7px; }
   .side-nav a, .side-nav .soon { display:flex; align-items:center; gap:11px; padding:9px 10px; border-radius:10px; color:var(--fg2); text-decoration:none; font-size:14.5px; font-weight:500; transition:background .15s, color .15s; }
   .side-nav svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; opacity:.75; }
   .side-nav a:hover { background:rgba(255,255,255,.045); color:var(--fg); }
-  .side-nav a.on { color:var(--fg); background:linear-gradient(90deg, rgba(255,106,26,.17), rgba(255,106,26,.03)); box-shadow:inset 2px 0 0 var(--ember); }
-  .side-nav a.on svg { color:var(--ember); opacity:1; }
+  .side-nav a.on { color:var(--fg); background:linear-gradient(90deg, rgba(135,203,170,.17), rgba(135,203,170,.03)); box-shadow:inset 2px 0 0 var(--accent); }
+  .side-nav a.on svg { color:var(--accent); opacity:1; }
+  .market-nav { display:flex; gap:28px; overflow-x:auto; border-bottom:1px solid var(--line2); }
+  .market-nav a { flex:none; display:flex; align-items:center; justify-content:center; gap:8px; padding:15px 2px 13px;
+    border-bottom:2px solid transparent; color:var(--fg2); font-size:15px; font-weight:600; text-decoration:none; white-space:nowrap; }
+  .market-nav svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .market-nav a:hover { color:var(--fg); }
+  .market-nav a[aria-current] { color:var(--accent); border-color:currentColor; }
+  @media (max-width:540px) {
+    .market-nav { justify-content:space-between; gap:4px; }
+    .market-nav a { font-size:14px; padding:13px 2px 11px; }
+    .market-nav svg { display:none; }
+  }
   .side-nav .soon { opacity:.45; cursor:default; }
   .side-nav .soon em { margin-left:auto; font-style:normal; font-size:10px; font-weight:600; letter-spacing:.04em; border:1px solid var(--line2); border-radius:5px; padding:0 5px; }
   .side-foot { margin-top:auto; padding:14px 10px 2px; border-top:1px solid var(--line); display:flex; justify-content:space-between; font-size:13px; color:var(--fg2); }
@@ -63,7 +74,7 @@
 
   /* top bar */
   .topbar { position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:14px; height:64px; padding:0 28px; margin-bottom:4px;
-    background:rgba(7,5,4,.74); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--line); }
+    background:rgba(36,35,36,.74); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--line); }
   #pageTitle { margin:0; font-size:17px; font-weight:600; letter-spacing:-.01em; }
   .burger { display:none; border:1px solid var(--line2); background:none; border-radius:9px; width:38px; height:38px; align-items:center; justify-content:center; }
   .top-right { margin-left:auto; display:flex; align-items:center; gap:12px; }
@@ -71,10 +82,18 @@
   .ticker b { color:var(--fg); font-weight:500; }
   #walletChain { font-size:13px; color:var(--fg2); border:1px solid var(--line2); border-radius:999px; padding:5px 11px; white-space:nowrap; }
   .btn { border:1px solid var(--line2); background:linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.025)); box-shadow:inset 0 1px 0 rgba(255,255,255,.06); border-radius:10px; padding:9px 16px; font-weight:600; font-size:14px; white-space:nowrap; transition:border-color .15s, background .15s; }
-  .btn:hover:not(:disabled) { border-color:var(--ember); }
+  .btn:hover:not(:disabled) { border-color:var(--accent); }
   .btn:disabled { opacity:.4; }
-  #connect.connected { border-color:rgba(255,106,26,.5); }
-  .link { background:none; border:0; padding:0; color:var(--ember); font-weight:600; text-decoration:underline; text-underline-offset:3px; }
+  #walletDialog { padding:0; margin:auto; width:min(420px,94vw); max-height:88dvh; overflow:auto; background:#303030; color:var(--fg); }
+  #walletDialog::backdrop { background:#000a; backdrop-filter:blur(6px); }
+  #walletHint { margin:16px 18px 0; font-size:14px; line-height:1.5; color:var(--fg2); overflow-wrap:anywhere; }
+  #walletChoices { display:grid; gap:9px; padding:16px 18px 20px; }
+  #walletChoices .btn { text-align:left; display:flex; justify-content:space-between; align-items:center; gap:10px; white-space:normal; overflow-wrap:anywhere; min-width:0; padding:13px; }
+  #walletChoices .btn::after { content:'→'; color:var(--accent); }
+  #walletChoices .num { font-size:12px; }
+  #connect:not(.connected) { background:var(--accent-fill); color:#142e24; border-color:transparent; }
+  #connect.connected { border-color:rgba(135,203,170,.5); }
+  .link { background:none; border:0; padding:0; color:var(--accent); font-weight:600; text-decoration:underline; text-underline-offset:3px; }
 
   /* hero */
   .hero { display:grid; grid-template-columns:1.3fr 1fr; gap:40px; align-items:end; padding:30px 0 26px; }
@@ -99,9 +118,9 @@
   .ticket-body { padding:20px; }
   .field + .field { margin-top:16px; }
   .field label { display:flex; justify-content:space-between; font-size:13px; color:var(--fg2); margin-bottom:7px; }
-  .field label .tag { font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--ember); border:1px solid rgba(255,106,26,.45); background:rgba(255,106,26,.08); border-radius:5px; padding:0 6px; }
+  .field label .tag { font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--accent); border:1px solid rgba(135,203,170,.45); background:rgba(135,203,170,.08); border-radius:5px; padding:0 6px; }
   .box { display:flex; align-items:center; background:rgba(0,0,0,.38); border:1px solid var(--line); border-radius:13px; padding:4px 4px 4px 16px; box-shadow:inset 0 1px 3px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.03); transition:border-color .2s, box-shadow .2s; }
-  .box:focus-within, .dd.open .dd-btn, .dd-btn:focus-visible { border-color:rgba(255,120,40,.55); box-shadow:inset 0 1px 3px rgba(0,0,0,.6), 0 0 0 4px rgba(255,106,26,.12); outline:0; }
+  .box:focus-within, .dd.open .dd-btn, .dd-btn:focus-visible { border-color:rgba(135,203,170,.55); box-shadow:inset 0 1px 3px rgba(0,0,0,.6), 0 0 0 4px rgba(135,203,170,.12); outline:0; }
   .box input { flex:1; min-width:0; border:0; background:none; outline:0; font:600 24px var(--mono); padding:8px 0; }
   .box input::-webkit-outer-spin-button, .box input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
   .box input[type=number] { -moz-appearance:textfield; }
@@ -117,11 +136,11 @@
   .dd-btn b { font-weight:600; flex:1; } .dd-btn .num { font-size:12px; color:var(--mute); }
   .dd-btn svg { flex:none; color:var(--mute); transition:transform .2s; } .dd.open .dd-btn svg { transform:rotate(180deg); }
   .dd-list { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 6px); max-height:320px; overflow:auto; padding:6px; border-radius:14px; border:1px solid var(--line2);
-    background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02)), #120e0b; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 24px 60px -12px rgba(0,0,0,.9); backdrop-filter:blur(12px); }
+    background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02)), #303130; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 24px 60px -12px rgba(0,0,0,.9); backdrop-filter:blur(12px); }
   .dd-list button { width:100%; display:flex; justify-content:space-between; gap:12px; border:0; background:none; border-radius:9px; padding:9px 10px; font-size:14px; color:var(--fg2); }
   .dd-list button:hover, .dd-list button:focus-visible { background:rgba(255,255,255,.06); color:var(--fg); outline:0; }
-  .dd-list button[aria-selected=true] { color:var(--fg); background:rgba(255,106,26,.1); }
-  .dd-list button[aria-selected=true] span:first-child::before { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ember); margin:0 8px 2px 0; box-shadow:0 0 8px var(--ember); }
+  .dd-list button[aria-selected=true] { color:var(--fg); background:rgba(135,203,170,.1); }
+  .dd-list button[aria-selected=true] span:first-child::before { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--accent); margin:0 8px 2px 0; box-shadow:0 0 8px var(--accent); }
   .dd-list .num { color:var(--mute); font-size:12.5px; } .dd-list button.na { opacity:.45; }
   .dd-list .sep { height:1px; background:var(--line); margin:5px 4px; }
   #colHint { font-size:13px; color:var(--mute); margin-top:7px; min-height:20px; }
@@ -157,7 +176,7 @@
   .bg-safe { background:var(--safe); } .bg-ok { background:var(--ok); } .bg-risky { background:var(--risky); } .bg-over { background:var(--over); }
   .note { font-size:13px; color:var(--fg2); margin:12px 0 0; }
   .note.warn { color:var(--risky); } .note.over { color:var(--over); }
-  .cta { display:block; width:100%; margin-top:18px; border:0; border-radius:12px; padding:16px; font-size:16px; font-weight:700; color:#1a0b04; background:var(--flame); box-shadow:var(--glow); transition:transform .1s, filter .15s; }
+  .cta { display:block; width:100%; margin-top:18px; border:0; border-radius:12px; padding:16px; font-size:16px; font-weight:700; color:#142e24; background:var(--accent-fill); box-shadow:var(--glow); transition:transform .1s, filter .15s; }
   .cta:hover:not(:disabled) { filter:brightness(1.08) saturate(1.1); }
   .cta:active:not(:disabled) { transform:translateY(1px); }
   .cta.warn { background:var(--risky); }
@@ -175,13 +194,13 @@
   td.r, th.r { text-align:right; }
   tbody tr:last-child td { border-bottom:0; }
   tbody tr { transition:background .15s; } tbody tr:hover { background:rgba(255,255,255,.025); }
-  tr.top, tr.top:hover { background:linear-gradient(90deg, rgba(255,106,26,.14), rgba(255,106,26,.035) 55%, transparent); }
-  tr.top td:first-child { box-shadow:inset 2px 0 0 var(--ember); }
+  tr.top, tr.top:hover { background:linear-gradient(90deg, rgba(135,203,170,.14), rgba(135,203,170,.035) 55%, transparent); }
+  tr.top td:first-child { box-shadow:inset 2px 0 0 var(--accent); }
   .proto b { display:block; font-weight:600; }
   .proto > span { display:block; font-size:12px; color:var(--mute); }
-  .best-tag { font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--ember); border:1px solid var(--ember); border-radius:4px; padding:1px 5px; margin-left:8px; vertical-align:2px; }
+  .best-tag { font-size:10px; font-weight:700; letter-spacing:.06em; color:var(--accent); border:1px solid var(--accent); border-radius:4px; padding:1px 5px; margin-left:8px; vertical-align:2px; }
   .btn-sm { padding:6px 12px; font-size:13px; border-radius:8px; }
-  tr.top .btn-sm { border:0; color:#1a0b04; background:var(--flame); box-shadow:var(--glow); }
+  tr.top .btn-sm { border:0; color:#142e24; background:var(--accent-fill); box-shadow:var(--glow); }
   #status, #lendStatus { font-size:12px; color:var(--mute); padding:12px 16px; border-top:1px solid var(--line); margin:0; }
 
   /* loans + activity */
@@ -206,12 +225,12 @@
 
   /* transaction progress */
   #step { position:fixed; left:50%; bottom:20px; transform:translate(-50%,24px); opacity:0; pointer-events:none; transition:.25s;
-    background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #140e0a; border:1px solid rgba(255,120,40,.45); box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 20px 50px -12px rgba(0,0,0,.9), 0 0 30px -10px rgba(255,90,20,.5); border-radius:14px; backdrop-filter:blur(12px); padding:12px 16px; display:flex; gap:12px; align-items:center;
+    background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #333633; border:1px solid rgba(135,203,170,.45); box-shadow:inset 0 1px 0 rgba(255,255,255,.08), 0 20px 50px -12px rgba(0,0,0,.9), 0 0 30px -10px rgba(135,203,170,.5); border-radius:14px; backdrop-filter:blur(12px); padding:12px 16px; display:flex; gap:12px; align-items:center;
     font-size:14px; max-width:min(560px, calc(100% - 32px)); }
   #step.show { opacity:1; transform:translate(-50%,0); }
   #step.bad { border-color:var(--over); box-shadow:none; } #step.ok { border-color:var(--safe); box-shadow:none; }
   #step span { overflow-wrap:anywhere; min-width:0; }
-  .spin { width:14px; height:14px; border:2px solid var(--line2); border-top-color:var(--ember); border-radius:50%; animation:spin .8s linear infinite; flex:none; }
+  .spin { width:14px; height:14px; border:2px solid var(--line2); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; flex:none; }
   @keyframes spin { to { transform:rotate(360deg); } }
 
   @media (max-width:1180px) {
@@ -239,18 +258,18 @@
   /* leverage */
   .lev-grid { display:grid; grid-template-columns:1fr 420px; gap:20px; align-items:start; }
   .lev-grid > * { min-width:0; }
-  .lev-badge { font:700 14px var(--mono); padding:4px 10px; border-radius:8px; color:#1a0b04; background:var(--flame); box-shadow:var(--glow); }
+  .lev-badge { font:700 14px var(--mono); padding:4px 10px; border-radius:8px; color:#142e24; background:var(--accent-fill); box-shadow:var(--glow); }
   .ov { display:grid; grid-template-columns:1.15fr 1fr; }
   .ov-l { padding:22px; border-right:1px solid var(--line); }
   .ov-ratio { display:flex; align-items:baseline; gap:10px; font-size:13px; color:var(--fg2); }
   .ov-ratio b { font:700 44px/1 var(--display); letter-spacing:-.035em; margin-left:auto; }
-  .to { color:var(--ember); font-family:var(--mono); font-size:13px; white-space:nowrap; }
+  .to { color:var(--accent); font-family:var(--mono); font-size:13px; white-space:nowrap; }
   .ov-bar { margin-top:24px; }
   .ov-bar .hd { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; color:var(--fg2); }
   .ov-bar .hd b { font-size:24px; color:var(--fg); font-weight:600; }
   .bar { position:relative; height:8px; border-radius:6px; background:rgba(255,255,255,.05); margin-top:10px; box-shadow:inset 0 1px 2px rgba(0,0,0,.6); }
-  .bar i { display:block; height:100%; border-radius:6px; background:linear-gradient(90deg,#f1d9b5,#ffc045); transition:width .35s; }
-  .bar.debt i { background:var(--flame); box-shadow:0 0 12px -2px rgba(255,90,20,.7); }
+  .bar i { display:block; height:100%; border-radius:6px; background:linear-gradient(90deg,#dbf5e6,#b3e8cd); transition:width .35s; }
+  .bar.debt i { background:var(--accent-fill); box-shadow:0 0 12px -2px rgba(135,203,170,.7); }
   .bar u { position:absolute; top:-3px; bottom:-3px; width:2px; border-radius:1px; background:var(--fg); opacity:.55; transition:left .35s; }
   .ov-bar small { display:block; margin-top:8px; font-size:12px; color:var(--mute); }
   .ov-facts { margin:0; padding:6px 22px; }
@@ -263,35 +282,58 @@
   .lev-mkt b { display:block; font-weight:600; } .lev-mkt small { font-size:12px; color:var(--mute); } .lev-mkt .num { font-size:12px; color:var(--fg2); text-align:right; }
   .lev-L { font:700 30px/1 var(--display); letter-spacing:-.03em; color:var(--fg); }
   .lev-range { -webkit-appearance:none; appearance:none; width:100%; height:26px; margin:8px 0 0; background:none; --p:50%; }
-  .lev-range::-webkit-slider-runnable-track { height:6px; border-radius:6px; background:linear-gradient(90deg, transparent var(--p), rgba(10,7,5,.82) var(--p)), linear-gradient(90deg,#f1d9b5,#ffc045 55%,#ff7a1a 80%,#ff3b2f); box-shadow:inset 0 1px 2px rgba(0,0,0,.6); }
-  .lev-range::-moz-range-track { height:6px; border-radius:6px; background:linear-gradient(90deg, transparent var(--p), rgba(10,7,5,.82) var(--p)), linear-gradient(90deg,#f1d9b5,#ffc045 55%,#ff7a1a 80%,#ff3b2f); }
-  .lev-range::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; margin-top:-7px; border-radius:50%; background:#fff; border:3px solid var(--ember); box-shadow:0 0 0 5px rgba(255,106,26,.16), 0 2px 8px rgba(0,0,0,.6); }
-  .lev-range::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--ember); box-shadow:0 0 0 5px rgba(255,106,26,.16); }
+  .lev-range::-webkit-slider-runnable-track { height:6px; border-radius:6px; background:linear-gradient(90deg, transparent var(--p), rgba(43,41,42,.82) var(--p)), linear-gradient(90deg,#dbf5e6,#b3e8cd 55%,#92cfb1 80%,#ff8897); box-shadow:inset 0 1px 2px rgba(0,0,0,.6); }
+  .lev-range::-moz-range-track { height:6px; border-radius:6px; background:linear-gradient(90deg, transparent var(--p), rgba(43,41,42,.82) var(--p)), linear-gradient(90deg,#dbf5e6,#b3e8cd 55%,#92cfb1 80%,#ff8897); }
+  .lev-range::-webkit-slider-thumb { -webkit-appearance:none; width:20px; height:20px; margin-top:-7px; border-radius:50%; background:#fff; border:3px solid var(--accent); box-shadow:0 0 0 5px rgba(135,203,170,.16), 0 2px 8px rgba(0,0,0,.6); }
+  .lev-range::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid var(--accent); box-shadow:0 0 0 5px rgba(135,203,170,.16); }
   .chips { display:flex; gap:6px; margin-top:8px; }
   .chips button { flex:1; border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:8px; padding:6px 0; font:500 12px var(--mono); color:var(--fg2); }
-  .chips button:hover:not(:disabled) { color:var(--fg); border-color:var(--line2); } .chips button.on { border-color:var(--ember); color:var(--fg); background:rgba(255,106,26,.08); }
+  .chips button:hover:not(:disabled) { color:var(--fg); border-color:var(--line2); } .chips button.on { border-color:var(--accent); color:var(--fg); background:rgba(135,203,170,.08); }
   .route { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:18px; font-size:12.5px; color:var(--fg2); }
   .route b { color:var(--fg); font-weight:600; } .route i { font-style:normal; color:var(--mute); }
-  .route .x { margin-left:auto; font-family:var(--mono); color:var(--ember); }
+  .route .x { margin-left:auto; font-family:var(--mono); color:var(--accent); }
   #levMarketsP { margin-top:20px; }
-  tr.sel, tr.sel:hover { background:linear-gradient(90deg, rgba(255,106,26,.14), rgba(255,106,26,.035) 55%, transparent); }
-  tr.sel td:first-child { box-shadow:inset 2px 0 0 var(--ember); }
+  tr.sel, tr.sel:hover { background:linear-gradient(90deg, rgba(135,203,170,.14), rgba(135,203,170,.035) 55%, transparent); }
+  tr.sel td:first-child { box-shadow:inset 2px 0 0 var(--accent); }
   .pos { color:var(--safe); } .neg { color:var(--risky); }
   @media (max-width:1180px) { .lev-grid { grid-template-columns:1fr; } .ov { grid-template-columns:1fr; } .ov-l { border-right:0; border-bottom:1px solid var(--line); } }
 
   /* home */
-  .home { display:grid; grid-template-columns:1fr 340px; gap:20px; align-items:start; padding-top:8px; }
+  .home { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:18px; align-items:start; padding:18px 0; }
+  .hbar, .pf-summary, .pf-positions, .home.no-exchanges #hBreakdown { grid-column:1/-1; }
+  #hState { margin-left:auto; font-size:13px; }
+  .pf-summary { background:linear-gradient(112deg,#28463c,#36594a 48%,var(--sage)); border-color:#74a48c; }
+  .pf-summary .muted, .pf-summary .pf-split, .pf-summary .hnote { color:#e6f3eb; }
+  .pf-summary .hnote { background:#233c34; border-radius:0 0 17px 17px; }
+  .pf-summary .link { color:#fff; }
+  .pf-summary .pf { padding:22px 26px; }
+  .pf-summary .pf-split { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+  .pf-summary .pf-split span { min-width:0; color:#f2faf5; }
+  .pf-summary .pf-split b { color:#fff; overflow-wrap:anywhere; }
+  .pf-summary .pf-split span::before { content:''; display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%; background:var(--key); }
+  .pf-summary .w { --key:#e9f8ee; } .pf-summary .s { --key:#a2c7e8; }
+  .pf-summary .x { --key:#89deb6; } .pf-summary .d { --key:#ffadb4; }
+  .pf-summary .stack i { background:var(--key); }
+  .pf-summary .stack { height:5px; gap:0; background:rgba(0,0,0,.1); }
+  .pf-summary .pf-net { font-size:clamp(32px,4vw,44px); }
+  .pf-welcome { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  .pf-welcome strong { display:block; font-size:24px; letter-spacing:-.02em; }
+  .pf-welcome button { background:#e5faed; color:#214737; }
+  @container (max-width:580px) {
+    .pf-summary .pf { padding:18px; }
+    .pf-summary .pf-split { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
 
   /* money map: amount → best move → strategies → live markets */
   .mapwrap { container-type:inline-size; position:relative; margin:22px 0 20px; border:1px solid var(--line); border-radius:22px; overflow:hidden;
-    background:radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.2px) 0 0/22px 22px, radial-gradient(700px 320px at 30% 0%, rgba(255,106,26,.09), transparent 70%), #0a0705;
+    background:radial-gradient(rgba(255,255,255,.07) 1px, transparent 1.2px) 0 0/22px 22px, radial-gradient(700px 320px at 30% 0%, rgba(135,203,170,.09), transparent 70%), #2b292a;
     box-shadow:var(--lift); }
   .map-head { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:26px 28px 0; }
   .map-head h1 { font-size:clamp(26px, 2.6vw, 36px); }
   .map-head p { margin:8px 0 0; color:var(--fg2); font-size:14.5px; max-width:620px; }
   .live { display:inline-flex; align-items:center; gap:8px; font:500 12px var(--mono); color:var(--fg2); border:1px solid var(--line2); border-radius:999px; padding:5px 11px; white-space:nowrap; }
-  .live i { width:7px; height:7px; border-radius:50%; background:var(--ember); box-shadow:0 0 0 0 rgba(255,106,26,.6); animation:pulse 2s infinite; }
-  @keyframes pulse { 70% { box-shadow:0 0 0 8px rgba(255,106,26,0); } 100% { box-shadow:0 0 0 0 rgba(255,106,26,0); } }
+  .live i { width:7px; height:7px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 0 rgba(135,203,170,.6); animation:pulse 2s infinite; }
+  @keyframes pulse { 70% { box-shadow:0 0 0 8px rgba(135,203,170,0); } 100% { box-shadow:0 0 0 0 rgba(135,203,170,0); } }
   /* capped + centred so wide screens don't stretch it; the hub→strategy gap is wider so curves stay gentle */
   .map { position:relative; display:grid; grid-template-columns:224px 214px 1fr; align-items:center; column-gap:40px; padding:34px 28px 40px; max-width:1240px; margin:0 auto; }
   .m-groups { padding-left:44px; }
@@ -300,28 +342,28 @@
   .map-lines path { fill:none; stroke:rgba(255,255,255,.14); stroke-width:1.3; stroke-dasharray:3 6; transition:stroke .2s, opacity .2s; }
   .map-lines path.on { stroke:url(#mGrad); stroke-width:1.8; stroke-dasharray:5 7; animation:flow linear infinite; }
   .map-lines path.dim { opacity:.35; }
-  .map-lines path.hot { stroke:#ffc045; stroke-width:2.4; opacity:1; filter:drop-shadow(0 0 6px rgba(255,140,40,.8)); }
-  .map-lines text { font:600 10.5px var(--mono); fill:var(--fg2); paint-order:stroke; stroke:#0a0705; stroke-width:4px; }
+  .map-lines path.hot { stroke:#b3e8cd; stroke-width:2.4; opacity:1; filter:drop-shadow(0 0 6px rgba(135,203,170,.8)); }
+  .map-lines text { font:600 10.5px var(--mono); fill:var(--fg2); paint-order:stroke; stroke:#2b292a; stroke-width:4px; }
   .map-lines text.dim { opacity:.35; }
   @keyframes flow { to { stroke-dashoffset:-24; } }
   @media (prefers-reduced-motion:reduce) { .map-lines path.on, .live i { animation:none; } }
-  .mn { position:relative; z-index:1; border:1px solid var(--line2); background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #0f0b09; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 18px 40px -18px rgba(0,0,0,.9); }
+  .mn { position:relative; z-index:1; border:1px solid var(--line2); background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #2d2d2d; box-shadow:inset 0 1px 0 rgba(255,255,255,.07), 0 18px 40px -18px rgba(0,0,0,.9); }
   .mk { font:600 10.5px var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--mute); }
   .msub { font-size:12.5px; color:var(--fg2); }
-  .m-in { display:flex; flex-direction:column; gap:10px; padding:16px 18px; border-radius:22px; border-color:rgba(255,120,40,.45); box-shadow:0 0 0 4px rgba(255,106,26,.06), 0 20px 50px -20px rgba(255,90,20,.4); }
+  .m-in { display:flex; flex-direction:column; gap:10px; padding:16px 18px; border-radius:22px; border-color:rgba(135,203,170,.45); box-shadow:0 0 0 4px rgba(135,203,170,.06), 0 20px 50px -20px rgba(135,203,170,.4); }
   .m-amt { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
   .m-amt input { width:100%; min-width:0; border:0; background:none; outline:0; font:600 30px var(--mono); padding:0; }
   .m-amt input::-webkit-outer-spin-button, .m-amt input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
   .m-amt .seg button { padding:6px 9px; font-size:12px; }
-  .m-hub { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:18px 20px; border-radius:26px; border-color:rgba(255,160,60,.35);
-    background:radial-gradient(120% 120% at 0% 0%, rgba(255,120,40,.18), transparent 60%), linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #120c09; }
+  .m-hub { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:18px 20px; border-radius:26px; border-color:rgba(135,203,170,.35);
+    background:radial-gradient(120% 120% at 0% 0%, rgba(135,203,170,.18), transparent 60%), linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02)), #343534; }
   .m-hub b { font:700 34px/1 var(--display); letter-spacing:-.035em; }
   .m-hub .msub b { font:inherit; color:var(--fg); }
   .m-groups { display:flex; flex-direction:column; gap:16px; }
   .m-group { display:grid; grid-template-columns:262px minmax(180px, 300px); align-items:center; gap:46px; }
   .m-st { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:10px 14px 10px 10px; border-radius:999px; transition:border-color .2s, transform .15s, opacity .2s; }
-  .m-st:hover { border-color:rgba(255,120,40,.6); transform:translateX(2px); }
-  .m-st .ic { flex:none; display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:rgba(255,106,26,.12); color:var(--ember); }
+  .m-st:hover { border-color:rgba(135,203,170,.6); transform:translateX(2px); }
+  .m-st .ic { flex:none; display:grid; place-items:center; width:34px; height:34px; border-radius:50%; background:rgba(135,203,170,.12); color:var(--accent); }
   .m-st .ic svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   .m-st span { flex:1; min-width:0; } .m-st span b { display:block; font-weight:600; font-size:14.5px; white-space:nowrap; }
   .m-st span small { display:block; font-size:11.5px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -330,7 +372,7 @@
   .m-st.soon { opacity:.35; cursor:default; }
   .leaves { display:flex; flex-direction:column; gap:7px; }
   .leaf { display:flex; align-items:center; gap:9px; width:100%; text-align:left; padding:6px 12px 6px 6px; border-radius:999px; font-size:12.5px; color:var(--fg2); transition:border-color .15s, color .15s, opacity .2s; }
-  .leaf:hover, .leaf:focus-visible { color:var(--fg); border-color:rgba(255,170,70,.7); }
+  .leaf:hover, .leaf:focus-visible { color:var(--fg); border-color:rgba(135,203,170,.7); }
   .leaf .pb { flex:none; display:grid; place-items:center; width:22px; height:22px; border-radius:50%; font:700 10px var(--display); color:#fff; background:var(--pc, #555); }
   .leaf span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .leaf b { font:600 12.5px var(--mono); color:var(--fg); }
@@ -340,47 +382,89 @@
   @container (max-width:1110px) {
     .map { grid-template-columns:1fr 1fr; max-width:none; gap:14px; padding:22px 16px 26px; } .map-lines { display:none; }
     .m-groups { grid-column:1 / -1; margin-top:6px; padding-left:0; } .m-hub { align-self:stretch; justify-content:center; } .m-in { align-self:stretch; }
-    .m-group { grid-template-columns:1fr; gap:8px; padding-left:14px; border-left:1px dashed rgba(255,140,60,.35); }
+    .m-group { grid-template-columns:1fr; gap:8px; padding-left:14px; border-left:1px dashed rgba(135,203,170,.35); }
     .leaves { flex-direction:row; overflow-x:auto; padding-bottom:4px; } .leaf { flex:none; width:auto; }
     .map-head { padding:20px 16px 0; } .live { display:none; }
   }
-  .home > * { min-width:0; } .home-main { display:grid; gap:20px; min-width:0; }
+
+  .toks { max-height:520px; overflow:auto; overflow-wrap:anywhere; }
+  .toks .num { flex-shrink:0; }
+  .home > * { min-width:0; }
   .hbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   .chip { display:inline-flex; align-items:center; gap:8px; border:1px solid var(--line2); border-radius:10px; padding:8px 12px; font-size:13.5px; font-weight:600; background:rgba(255,255,255,.03); }
-  .chip i { width:8px; height:8px; border-radius:50%; background:var(--mute); } .chip.on i { background:var(--ember); box-shadow:0 0 8px var(--ember); }
+  .chip i { width:8px; height:8px; border-radius:50%; background:var(--mute); } .chip.on i { background:var(--accent); box-shadow:0 0 8px var(--accent); }
   .sel { appearance:none; -webkit-appearance:none; border:1px solid var(--line2); border-radius:10px; padding:8px 32px 8px 12px; font-size:13.5px; font-weight:600; color:var(--fg);
-    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%237f6e60' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center, rgba(255,255,255,.03); }
-  .sel option { background:#120e0b; }
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23acb3b0' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center, rgba(255,255,255,.03); }
+  .sel option { background:#303130; }
   .pf { padding:20px 22px 22px; }
   .pf-net { font:700 46px/1 var(--display); letter-spacing:-.035em; margin-top:6px; }
   .pf-split { display:flex; flex-wrap:wrap; gap:8px 28px; margin-top:18px; font-size:12.5px; color:var(--fg2); }
   .pf-split b { display:block; font:600 16px var(--mono); margin-top:2px; }
-  .pf-split .w b { color:var(--safe); } .pf-split .s b { color:var(--ok); } .pf-split .d b { color:var(--risky); }
+
   .stack { display:flex; gap:3px; height:8px; margin-top:16px; border-radius:6px; overflow:hidden; background:rgba(255,255,255,.05); }
-  .stack i { display:block; height:100%; transition:width .35s; } .stack .w { background:var(--safe); } .stack .s { background:var(--ok); } .stack .d { background:var(--flame); }
+  .stack i { display:block; height:100%; transition:width .35s; } .stack .w { background:var(--safe); } .stack .s { background:var(--ok); } .stack .d { background:var(--accent-fill); }
+  #hBreakdown .panel-h { flex-wrap:wrap; }
+  .pf-tools { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:16px 20px; flex-wrap:wrap; }
+  #hSearch { border:1px solid var(--line2); background:rgba(0,0,0,.12); color:var(--fg); border-radius:9px; padding:9px 12px; width:min(250px,100%); min-width:0; font-size:13px; }
+  #hSearch::placeholder { color:var(--mute); }
+  #hTokTotal { font-size:13px; color:var(--accent); }
+  #hBalanceState { padding:24px 18px 32px; margin:0; text-align:center; font-size:14px; }
+  .pf-line { margin:0 20px; }
+  #hBalances { scrollbar-color:var(--sage) transparent; scrollbar-width:thin; }
+  .pf-asset { display:grid; grid-template-columns:36px minmax(0,1fr); align-items:center; gap:0 10px; font-weight:600; }
+  .pf-asset .coin { grid-row:1/3; display:grid; place-items:center; height:34px; width:34px; border-radius:50%; font:600 12px var(--mono); color:#c6efda; background:#40564b; overflow:hidden; }
+  .coin img { width:100%; height:100%; object-fit:cover; }
+  .pf-asset small { grid-column:2; }
+  #hBalanceTabs button { font-size:12px; padding:6px 9px; }
+  #hBalances .pf-value.neg { color:var(--over); }
+  #hBalances { margin:0; padding:0; list-style:none; max-height:410px; overflow:auto; }
+  .pf-line { display:grid; grid-template-columns:minmax(0,1.5fr) 1fr 1fr; align-items:center; gap:4px 14px; font-size:14px; }
+  li.pf-line { padding:11px 0; border-top:1px solid var(--line); }
+  .pf-line > span { min-width:0; overflow-wrap:anywhere; }
+  .pf-line > span:not(:first-child) { text-align:right; }
+  .pf-labels { color:var(--mute); font-size:12px; padding-bottom:10px; }
+  .pf-asset small { display:block; margin-top:3px; font-size:12px; font-weight:400; color:var(--mute); }
+  .pf-qty { color:var(--fg2); font-size:13px; }
+
+  @container (max-width:520px) {
+    .pf-split { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 18px; overflow-wrap:anywhere; }
+    .pf-net { overflow-wrap:anywhere; }
+    .pf-line { margin:0 14px; }
+    #hBreakdown .panel-h { padding:14px; gap:8px; }
+    .pf-tools { padding:12px 14px; }
+    #hSearch { width:100%; }
+    #hBreakdown .panel-h h2 { font-size:15px; }
+    .pf-line { grid-template-columns:minmax(0,1fr) minmax(0,auto); column-gap:8px; }
+    .pf-labels { display:none; }
+    .pf-asset { grid-row:1 / 3; }
+    .pf-qty, .pf-value { grid-column:2; }
+    .pf-value { font-size:12px; color:var(--mute); }
+    .pf-qty { color:var(--fg); }
+  }
   .tabs { display:flex; gap:2px; padding:3px; border-radius:10px; background:rgba(255,255,255,.04); border:1px solid var(--line); }
   .tabs button { border:0; background:none; border-radius:7px; padding:6px 12px; font-size:13px; font-weight:600; color:var(--mute); }
   .tabs button.on { color:var(--fg); background:rgba(255,255,255,.09); box-shadow:inset 0 1px 0 rgba(255,255,255,.08); }
   .tabs button em { font-style:normal; color:var(--mute); margin-left:5px; font-weight:500; }
   .type { font-size:11px; font-weight:700; letter-spacing:.05em; border-radius:5px; padding:2px 6px; border:1px solid var(--line2); color:var(--fg2); }
-  .type.loan { color:var(--ok); border-color:rgba(255,192,69,.4); } .type.lev { color:var(--ember); border-color:rgba(255,106,26,.5); } .type.dep { color:var(--safe); border-color:rgba(241,217,181,.35); }
+  .type.loan { color:var(--ok); border-color:rgba(135,203,170,.4); } .type.lev { color:var(--accent); border-color:rgba(135,203,170,.5); } .type.dep { color:var(--safe); border-color:rgba(135,203,170,.35); }
   .acts { display:inline-flex; gap:6px; }
   .opps { display:grid; grid-template-columns:repeat(2, 1fr); gap:12px; padding:16px; }
   .opp { display:flex; flex-direction:column; gap:6px; text-align:left; border:1px solid var(--line); border-radius:14px; padding:16px; background:rgba(0,0,0,.22); color:inherit; text-decoration:none; transition:border-color .15s, background .15s; }
-  a.opp:hover { border-color:rgba(255,120,40,.5); background:rgba(255,106,26,.05); }
+  a.opp:hover { border-color:rgba(135,203,170,.5); background:rgba(135,203,170,.05); }
   .opp small { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); }
   .opp b { font-size:17px; font-weight:600; letter-spacing:-.01em; } .opp b .fire { font-weight:700; }
-  .opp span { font-size:13px; color:var(--fg2); } .opp em { margin-top:auto; padding-top:8px; font-style:normal; font-size:13px; font-weight:600; color:var(--ember); }
+  .opp span { font-size:13px; color:var(--fg2); } .opp em { margin-top:auto; padding-top:8px; font-style:normal; font-size:13px; font-weight:600; color:var(--accent); }
   .opp.soon { opacity:.5; }
   .toks { list-style:none; margin:0; padding:6px 18px 12px; }
   .toks li { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); font-size:14px; }
   .toks li:last-child { border-bottom:0; } .toks small { display:block; font-size:12px; color:var(--mute); } .toks .num { text-align:right; }
   .hnote { margin:0; padding:10px 18px; border-top:1px solid var(--line); font-size:12px; color:var(--mute); }
-  @media (max-width:1180px) { .home { grid-template-columns:1fr; } }
+  @media (max-width:1110px) { .home { grid-template-columns:minmax(0,1fr); } }
+  @media (max-width:600px) { #hState { margin-left:0; } .home { gap:12px; } #hChain { max-width:100%; } }
   @container (max-width:600px) { .pf-net { font-size:36px; } .map { grid-template-columns:1fr; } }
 
   /* perps: Hyperliquid-style trading screen */
-  .side-nav a em.new { margin-left:auto; font-style:normal; font-size:8.5px; font-weight:700; letter-spacing:.05em; color:var(--ember); border:1px solid rgba(255,106,26,.45); border-radius:5px; padding:1px 4px; }
+  .side-nav a em.new { margin-left:auto; font-style:normal; font-size:8.5px; font-weight:700; letter-spacing:.05em; color:var(--accent); border:1px solid rgba(135,203,170,.45); border-radius:5px; padding:1px 4px; }
   .perps { --buy:#2ebd85; --sell:#f0616d; display:grid; gap:12px; padding-top:16px; }
   .perps .up { color:var(--buy); } .perps .dn { color:var(--sell); }
   body[data-view=perps] .wrap { max-width:none; }
@@ -396,10 +480,10 @@
   .pp-bar { display:flex; align-items:center; gap:24px; padding:10px 14px; flex-wrap:wrap; }
   .pp-pick { width:auto; min-width:190px; flex:none; } .pp-pick .dd-btn { gap:8px; } .pp-pick .av { width:22px; height:22px; flex:none; }
   .pp-pv { display:grid; gap:3px; } .vtag { font:600 10px var(--mono); letter-spacing:.04em; color:var(--fg2); border:1px solid var(--line2); border-radius:5px; padding:2px 6px; white-space:nowrap; }
-  .vtag.pool { color:#f5b26b; border-color:rgba(245,178,107,.35); } .vtag.book { color:#7fc8ff; border-color:rgba(127,200,255,.3); } .vtag.sm { font-size:9.5px; padding:1px 5px; margin-left:4px; }
+  .vtag.pool { color:#a3dfc5; border-color:rgba(135,203,170,.35); } .vtag.book { color:#7fc8ff; border-color:rgba(127,200,255,.3); } .vtag.sm { font-size:9.5px; padding:1px 5px; margin-left:4px; }
   .pp-venues { flex-basis:100%; display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12.5px; border-top:1px solid var(--line); padding-top:9px; }
   .vchip { border:1px solid var(--line2); background:rgba(0,0,0,.25); color:var(--fg2); border-radius:8px; padding:5px 9px; font-size:12.5px; white-space:nowrap; }
-  .vchip:hover { color:var(--fg); border-color:rgba(255,255,255,.2); } .vchip.on { color:var(--fg); border-color:var(--ember); background:rgba(255,106,26,.1); } .vchip.ext { opacity:.75; border-style:dashed; }
+  .vchip:hover { color:var(--fg); border-color:rgba(255,255,255,.2); } .vchip.on { color:var(--fg); border-color:var(--accent); background:rgba(135,203,170,.1); } .vchip.ext { opacity:.75; border-style:dashed; }
   .vchip b { font:500 11.5px var(--mono); margin-left:3px; } .rec-why { margin-left:auto; font-size:12px; }
   .pp-bar { position:relative; z-index:30; overflow:visible; }
   .pp-pk { position:absolute; z-index:40; left:0; right:0; top:calc(100% + 8px); margin:0 auto; max-width:1180px; padding:14px; display:flex; flex-direction:column; gap:10px; max-height:min(760px, calc(100vh - 120px)); box-shadow:0 30px 80px rgba(0,0,0,.6); }
@@ -408,13 +492,13 @@
   .pk-subs { align-self:flex-start; }
   .pk-head, .pk-row { display:grid; grid-template-columns:28px minmax(170px,2.2fr) 1fr 1fr 1fr 1fr 1.15fr 1.15fr; align-items:center; gap:10px; padding:0 10px; }
   .pk-head { font-size:12px; color:var(--mute); background:rgba(255,255,255,.03); border-radius:9px; padding-top:6px; padding-bottom:6px; }
-  .pk-head button { border:0; background:none; color:inherit; font:inherit; text-align:right; padding:0; } .pk-head button.on { color:var(--ember); } .pk-head .l, .pk-row .l { text-align:left; }
+  .pk-head button { border:0; background:none; color:inherit; font:inherit; text-align:right; padding:0; } .pk-head button.on { color:var(--accent); } .pk-head .l, .pk-row .l { text-align:left; }
   .pk-rows { overflow:auto; min-height:120px; } .pk-row { min-height:46px; border-radius:9px; cursor:pointer; font-size:13.5px; }
-  .pk-row > span { text-align:right; min-width:0; } .pk-row:hover, .pk-row.kb { background:rgba(255,255,255,.05); } .pk-row.cur { box-shadow:inset 2px 0 var(--ember); }
+  .pk-row > span { text-align:right; min-width:0; } .pk-row:hover, .pk-row.kb { background:rgba(255,255,255,.05); } .pk-row.cur { box-shadow:inset 2px 0 var(--accent); }
   .pk-row .asset { display:flex; align-items:center; gap:7px; overflow:hidden; } .pk-row .asset .av { width:24px; height:24px; flex:none; }
   .pk-row .tg { font:600 10px var(--mono); color:var(--fg2); background:rgba(255,255,255,.06); border-radius:5px; padding:2px 5px; } .pk-row .tg.tf { color:var(--buy); background:rgba(46,189,133,.12); }
   .pk-row .pk-n { font-size:11px; color:var(--mute); white-space:nowrap; } .pk-row .ven { font-size:12.5px; color:var(--fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .star { border:0; background:none; color:rgba(255,255,255,.22); font-size:15px; padding:0; } .star.on { color:#f5c451; }
+  .star { border:0; background:none; color:rgba(255,255,255,.22); font-size:15px; padding:0; } .star.on { color:#bce7cf; }
   .pk-foot { display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--fg2); align-items:center; } .pk-foot kbd { font:600 11px var(--mono); border:1px solid var(--line2); border-radius:5px; padding:1px 6px; margin-right:4px; }
   .pp-poolp { grid-area:book; display:none; } .perps[data-kind=pool] .pp-poolp { display:block; } .perps[data-kind=pool] .pp-book { display:none; }
   #ppPool { padding:12px 14px; font-size:13px; } #ppPool h4 { margin:16px 0 6px; font-size:12px; color:var(--mute); font-weight:600; } #ppPool .kv { display:flex; justify-content:space-between; gap:10px; padding:4px 0; }
@@ -463,7 +547,7 @@
   .sw { display:flex; align-items:center; gap:10px; margin-top:14px; font-size:13px; color:var(--fg2); cursor:pointer; user-select:none; }
   .sw input { position:absolute; opacity:0; } .sw i { width:34px; height:19px; border-radius:99px; background:rgba(255,255,255,.12); position:relative; transition:background .15s; }
   .sw i::after { content:''; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%; background:#fff; transition:transform .15s; }
-  .sw input:checked + i { background:var(--buy); } .sw input:checked + i::after { transform:translateX(15px); } .sw input:focus-visible + i { outline:2px solid var(--ember); }
+  .sw input:checked + i { background:var(--buy); } .sw input:checked + i::after { transform:translateX(15px); } .sw input:focus-visible + i { outline:2px solid var(--accent); }
   .cta.long { background:var(--buy); color:#04140d; box-shadow:0 10px 30px -10px rgba(46,189,133,.55); } .cta.short { background:var(--sell); color:#fff; box-shadow:0 10px 30px -10px rgba(240,97,109,.55); }
   .kvs { margin:14px 0 0; display:grid; gap:2px; } .kvs div { display:flex; justify-content:space-between; font-size:12.5px; color:var(--fg2); padding:3px 0; } .kvs dd { margin:0; font-family:var(--mono); color:var(--fg); }
   .pp-dep { margin-top:16px; border-top:1px solid var(--line); padding-top:14px; font-size:13px; color:var(--fg2); }
@@ -483,22 +567,22 @@
   .sw-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; } .sw-top b { font-size:16px; }
   .sw-slip { margin:-4px 0 12px; }
   .sw-leg { border:1px solid var(--line); background:rgba(0,0,0,.32); border-radius:16px; padding:14px 16px; box-shadow:inset 0 1px 3px rgba(0,0,0,.5); }
-  .sw-leg:focus-within { border-color:rgba(255,120,40,.5); }
+  .sw-leg:focus-within { border-color:rgba(135,203,170,.5); }
   .sw-lbl, .sw-sub { display:flex; justify-content:space-between; align-items:center; font-size:12.5px; color:var(--fg2); }
   .sw-row { display:flex; align-items:center; gap:12px; margin:8px 0; }
   .sw-row input, .sw-out { flex:1; min-width:0; border:0; background:none; outline:0; font:600 30px var(--mono); padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .sw-row input::-webkit-outer-spin-button, .sw-row input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
   .sw-out.loading { opacity:.4; }
   .tok { flex:none; display:flex; align-items:center; gap:8px; border:1px solid var(--line2); background:rgba(255,255,255,.05); border-radius:999px; padding:6px 12px 6px 6px; max-width:230px; }
-  .tok:hover { border-color:var(--ember); }
-  .av { position:relative; display:inline-grid; place-items:center; flex:none; border-radius:50%; overflow:hidden; background:#2a211b; color:var(--fg2); font:700 11px var(--display); }
+  .tok:hover { border-color:var(--accent); }
+  .av { position:relative; display:inline-grid; place-items:center; flex:none; border-radius:50%; overflow:hidden; background:#3f4944; color:var(--fg2); font:700 11px var(--display); }
   .av::before { content:attr(data-l); } .av img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
   .tok .ti { position:relative; flex:none; width:30px; height:30px; } .tok .ti .t { width:30px; height:30px; font-size:12px; }
-  .tok .ti .c { position:absolute; right:-3px; bottom:-3px; width:15px; height:15px; border:2px solid #120d0a; font-size:7px; }
+  .tok .ti .c { position:absolute; right:-3px; bottom:-3px; width:15px; height:15px; border:2px solid #303331; font-size:7px; }
   .tok b { display:block; font-weight:700; font-size:15px; line-height:1.1; } .tok small { display:block; font-size:11px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .tok span { text-align:left; min-width:0; }
-  .sw-flip { display:grid; place-items:center; width:38px; height:38px; margin:-12px auto; position:relative; z-index:1; border-radius:12px; border:3px solid #0d0a08; background:#1c1511; color:var(--fg2); transition:transform .2s, color .15s; }
-  .sw-flip:hover { color:var(--ember); transform:rotate(180deg); }
+  .sw-flip { display:grid; place-items:center; width:38px; height:38px; margin:-12px auto; position:relative; z-index:1; border-radius:12px; border:3px solid #302f30; background:#3a3d3b; color:var(--fg2); transition:transform .2s, color .15s; }
+  .sw-flip:hover { color:var(--accent); transform:rotate(180deg); }
   .sw-card .cta { margin-top:14px; }
   .sw-route { padding:18px; font-size:13.5px; }
   .sw-route h3 { margin:0 0 12px; font-size:15px; font-weight:600; }
@@ -508,7 +592,7 @@
   .sw-route .path span { border:1px solid var(--line2); border-radius:7px; padding:3px 8px; } .sw-route .path i { font-style:normal; color:var(--mute); }
   .sw-route dl { margin:0; } .sw-route dl div { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--line); } .sw-route dl div:last-child { border:0; }
   .sw-route dt { color:var(--fg2); } .sw-route dd { margin:0; font-family:var(--mono); text-align:right; }
-  .sw-track { margin-top:14px; padding:12px; border-radius:12px; border:1px solid rgba(255,120,40,.4); background:rgba(255,106,26,.06); }
+  .sw-track { margin-top:14px; padding:12px; border-radius:12px; border:1px solid rgba(135,203,170,.4); background:rgba(135,203,170,.06); }
   .sw-track.done { border-color:rgba(46,189,133,.5); background:rgba(46,189,133,.07); } .sw-track.fail { border-color:var(--over); }
   .sw-modal { position:fixed; inset:0; z-index:60; display:grid; place-items:center; background:rgba(0,0,0,.6); backdrop-filter:blur(4px); padding:16px; }
   .sw-dlg { width:min(780px, 100%); height:min(640px, 88vh); display:flex; flex-direction:column; overflow:hidden; }
@@ -518,28 +602,59 @@
   .sw-chains { border-right:1px solid var(--line); }
   #swChains, #swToks { overflow:auto; flex:1; }
   .sw-it { width:100%; display:flex; align-items:center; gap:10px; border:0; background:none; border-radius:9px; padding:8px; text-align:left; color:var(--fg2); }
-  .sw-it:hover, .sw-it.on { background:rgba(255,255,255,.06); color:var(--fg); } .sw-it.on { box-shadow:inset 2px 0 0 var(--ember); }
+  .sw-it:hover, .sw-it.on { background:rgba(255,255,255,.06); color:var(--fg); } .sw-it.on { box-shadow:inset 2px 0 0 var(--accent); }
   .sw-it .av { flex:none; width:30px; height:30px; } /* logos are spans too: never stretch them */ .sw-chains .sw-it .av { border-radius:7px; width:22px; height:22px; font-size:9px; }
   .sw-it span { flex:1; min-width:0; } .sw-it b { display:block; color:var(--fg); font-weight:600; } .sw-it small { display:block; font-size:11.5px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .sw-it .num { flex:none; margin-left:auto; font-size:12px; color:var(--fg2); text-align:right; }
   .sw-it.tk { padding:9px 10px; } .sw-it.tk span:not(.av):not(.num) { flex:1; }
-  .unv { font-style:normal; font-size:9.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--risky); border:1px solid rgba(255,122,26,.45); border-radius:4px; padding:0 4px; margin-left:4px; vertical-align:1px; }
+  .unv { font-style:normal; font-size:9.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--risky); border:1px solid rgba(135,203,170,.45); border-radius:4px; padding:0 4px; margin-left:4px; vertical-align:1px; }
   @media (max-width:980px) { .sw-grid { grid-template-columns:minmax(0,520px); } }
   @media (max-width:640px) { .sw-pickbody { grid-template-columns:1fr; grid-template-rows:auto 1fr; } .sw-chains { border-right:0; border-bottom:1px solid var(--line); max-height:180px; } }
 
   /* options */
-  .op-top { padding:6px 0 14px; } .op-top h1 { font-size:26px; margin:0; letter-spacing:-.02em; } .op-top h1 .muted { font-size:14px; font-weight:400; margin-left:10px; letter-spacing:0; }
+  .op-nav { margin-bottom:20px; }
+  .op-nav a { flex-direction:column; align-items:flex-start; gap:1px; }
+  .op-nav small { font-size:12px; color:var(--fg2); font-weight:400; }
+  .rysk-filters { display:flex; flex-wrap:wrap; gap:12px; }
+  .rysk-filters label { display:grid; flex:1; gap:6px; font-size:13px; color:var(--fg2); }
+  .rysk-filters select { width:100%; color:var(--fg); }
+  #ryskDays { margin:16px 0 20px; }
+  .rysk-row { display:grid; grid-template-columns:1fr 1fr 1fr; align-items:center; text-align:right; width:100%; gap:6px;
+    padding:13px 14px; border:1px solid transparent; border-bottom-color:var(--line); background:none; font-size:14px; }
+  .rysk-row > :first-child { text-align:left; }
+  button.rysk-row:hover { background:var(--panel2); }
+  .rysk-row[aria-pressed=true] { border-color:var(--accent); border-radius:10px; background:rgba(135,203,170,.08); }
+  .rysk-row.muted { font-size:12px; }
+  .rysk-summary p { color:var(--fg2); font-size:14px; }
+  .rysk-summary .field { margin-top:16px; }
+  .rysk-summary .facts dd, #ryskResult, #ryskHint { overflow-wrap:anywhere; }
+  .rysk-summary .fine { margin:8px 0; }
+  .rysk-summary .fine.bad { color:var(--sell); }
+  .rysk-summary .btn { width:100%; margin-top:8px; }
+  .rysk-summary h3 { margin:18px 0 4px; font-size:15px; }
+  .rysk-summary .fine { font-size:12px; }
+  .rysk-summary strong { color:var(--fg); }
+  @media (max-width:540px) {
+    .op-nav { gap:10px; }
+    .op-nav a { white-space:normal; font-size:13px; line-height:1.25; gap:5px; justify-content:space-between; }
+    .rysk-row { padding:12px 5px; font-size:12px; }
+    .rysk-filters { display:grid; grid-template-columns:1fr 1fr; }
+    .rysk-filters label:first-child { grid-column:1/-1; }
+    #opChain .och.both { grid-template-columns:1fr 1fr 1.3fr 1fr 1fr; padding:0; gap:3px; }
+    #opChain .och.both .oq, #opChain .och.both b { padding:8px 0; font-size:10px; overflow-wrap:anywhere; }
+    #opChain .och.both.head { font-size:10px; }
+    #ryskSpot { font-size:12px; }
+  }
   .op-wrap { display:grid; grid-template-columns:minmax(0,1fr) 360px; gap:14px; align-items:start; }
   .op-main { min-width:0; padding-bottom:6px; } .op-ticket { position:sticky; top:76px; max-height:calc(100vh - 96px); overflow:auto; }
   .op-step { display:flex; align-items:center; gap:10px; padding:12px 16px 0; min-width:0; }
-  .op-n { flex:none; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; font:700 11.5px var(--mono); color:#140a02; background:var(--ember); }
+  .op-n { flex:none; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; font:700 11.5px var(--mono); color:#142e24; background:var(--accent); }
   .op-lbl { flex:none; width:64px; font-size:12.5px; color:var(--mute); font-weight:600; }
   .op-unders { flex:1; min-width:0; overflow-x:auto; scrollbar-width:thin; mask-image:linear-gradient(90deg,#000 92%,transparent); } .op-unders button { flex:none; }
   .op-spot { flex:none; font-size:13px; white-space:nowrap; } .op-spot b { color:var(--fg); margin-left:4px; }
   .op-days, .op-dirs { flex:1; min-width:0; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; margin:0; }
   .op-days button, .op-dirs button { flex:none; display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:6px 12px; }
-  .op-days small, .op-dirs small { font-size:10.5px; color:var(--mute); font-weight:400; } .op-days button.on small, .op-dirs button.on small { color:var(--ember); } .op-days button:disabled { opacity:.35; }
-  .op-vsel { flex:none; max-width:170px; }
+  .op-days small, .op-dirs small { font-size:10.5px; color:var(--mute); font-weight:400; } .op-days button.on small, .op-dirs button.on small { color:var(--accent); } .op-days button:disabled { opacity:.35; }
   .op-explain { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:14px 16px 6px; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,.035); font-size:13px; color:var(--fg2); }
   .op-explain p { margin:0; flex:1 1 320px; } .op-explain b { color:var(--fg); } .op-note { font-size:12px; }
   .op-chain { max-height:620px; overflow:auto; padding:0 10px 8px; position:relative; }
@@ -549,33 +664,30 @@
   .och.head { position:sticky; top:0; z-index:2; background:var(--surface); color:var(--mute); font-size:11.5px; min-height:32px; border-bottom:1px solid var(--line); border-radius:0; }
   .och.head > b { color:var(--mute); font:600 11.5px inherit; }
   .och:not(.head):not(.spot):hover { background:rgba(255,255,255,.035); } .och .itm { background:rgba(255,255,255,.025); border-radius:7px; }
-  .och.spot { display:flex; align-items:center; min-height:26px; padding:0; } .och.spot::before, .och.spot::after { content:''; flex:1; height:1px; background:var(--ember); opacity:.6; }
-  .och.spot span { padding:2px 10px; border-radius:20px; border:1px solid rgba(255,106,26,.5); color:var(--ember); font:600 11.5px var(--mono); background:rgba(255,106,26,.08); }
+  .och.spot { display:flex; align-items:center; min-height:26px; padding:0; } .och.spot::before, .och.spot::after { content:''; flex:1; height:1px; background:var(--accent); opacity:.6; }
+  .och.spot span { padding:2px 10px; border-radius:20px; border:1px solid rgba(135,203,170,.5); color:var(--accent); font:600 11.5px var(--mono); background:rgba(135,203,170,.08); }
   .oq { width:100%; border:1px solid var(--line); background:rgba(0,0,0,.2); border-radius:8px; padding:5px 4px; font:600 13px var(--mono); color:var(--fg); line-height:1.2; cursor:pointer; }
-  .oq i { display:block; font:500 9.5px var(--mono); font-style:normal; color:var(--mute); }
   .oq.buy { color:#ff8a92; } .oq.sell { color:#4fd6a0; } .oq.est { color:var(--fg2); font-weight:500; border-style:dashed; } .oq.none { border:0; background:none; color:var(--mute); }
-  .oq:hover { border-color:rgba(255,255,255,.25); background:rgba(255,255,255,.05); } .oq.on { border-color:var(--ember); background:rgba(255,106,26,.12); }
-  .op-warn { margin:4px 0 10px; padding:8px 10px; border-radius:9px; background:rgba(255,170,60,.08); border:1px solid rgba(255,170,60,.3); font-size:12.5px; color:var(--fg2); }
-  .op-how { margin:0 0 8px; font-size:15px; } .op-steps { margin:0; padding-left:20px; font-size:13px; color:var(--fg2); display:grid; gap:8px; } .op-steps b { color:var(--fg); }
+  .oq:hover { border-color:rgba(255,255,255,.25); background:rgba(255,255,255,.05); } .oq.on { border-color:var(--accent); background:rgba(135,203,170,.12); }
+  .op-how { margin:0 0 8px; font-size:15px; }
   .op-title { display:flex; justify-content:space-between; align-items:center; font-size:15px; }
   .op-quotes { display:flex; flex-direction:column-reverse; gap:4px; margin-bottom:10px; }
   .oqv { display:grid; grid-template-columns:1.3fr 1fr 1fr .6fr; gap:6px; align-items:center; border:1px solid var(--line); background:rgba(0,0,0,.2); border-radius:9px; padding:8px 10px; font-size:12.5px; color:var(--fg2); text-align:right; }
-  .oqv > span:first-child { text-align:left; } .oqv small { color:var(--mute); font-size:10.5px; } .oqv.on { border-color:var(--ember); background:rgba(255,106,26,.08); color:var(--fg); }
-  .oqv.ext { border-style:dashed; } .oqv.none { opacity:.5; border-style:dashed; margin-bottom:4px; }
-  .op-n2 { background:rgba(255,255,255,.12); color:var(--fg); } .op-vens button:disabled { opacity:.4; } .oqv.head { border:0; background:none; padding:0 10px; font-size:11px; color:var(--mute); }
+  .oqv > span:first-child { text-align:left; } .oqv small { color:var(--mute); font-size:10.5px; } .oqv.on { border-color:var(--accent); background:rgba(135,203,170,.08); color:var(--fg); }
+  .oqv.head { border:0; background:none; padding:0 10px; font-size:11px; color:var(--mute); }
   .op-accts { margin-top:18px; border-top:1px solid var(--line); padding-top:12px; font-size:13px; }
   .op-accts summary { cursor:pointer; font-weight:600; color:var(--fg); padding:2px 0 6px; }
   .ovs { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 0; } .ovs > span:last-child { display:flex; gap:6px; }
   .op-accts .row { display:flex; gap:8px; margin-top:8px; } .op-accts input { flex:1; min-width:0; border:1px solid var(--line2); background:rgba(0,0,0,.38); border-radius:9px; padding:8px 10px; font:600 14px var(--mono); outline:0; }
-  .op-links { display:flex; gap:8px; flex-wrap:wrap; } .op-links a { text-decoration:none; } #opPosP { margin-top:14px; }
-  @media (max-width:1100px) { .op-wrap { grid-template-columns:1fr; } .op-ticket { position:static; max-height:none; } }
-  @media (max-width:640px) { .op-step { flex-wrap:wrap; } .op-lbl { width:auto; } .op-unders, .op-days, .op-dirs { flex-basis:100%; } .op-vsel { max-width:none; flex:1; }
-    .och.one { grid-template-columns:1fr 1.2fr 1.2fr 1fr; } .op-chain { padding:0 4px 8px; } .op-top h1 .muted { display:block; margin:4px 0 0; } }
+  #opPosP { margin-top:14px; }
+  @media (max-width:1100px) { .op-wrap { grid-template-columns:minmax(0,1fr); } .op-ticket { position:static; max-height:none; } }
+  @media (max-width:640px) { .op-step { flex-wrap:wrap; } .op-lbl { width:auto; } .op-unders, .op-days, .op-dirs { flex-basis:100%; }
+    .och.one { grid-template-columns:1fr 1.2fr 1.2fr 1fr; } .op-chain { padding:0 4px 8px; } }
 
   /* fixed rate */
   #fxPosP { margin-top:20px; }
   .fx-mats { flex-wrap:wrap; } .fx-mats button { flex:1 1 calc(33% - 6px); display:flex; flex-direction:column; gap:1px; padding:7px 4px; }
-  .fx-mats button small { font-size:11px; color:var(--mute); } .fx-mats button.on small { color:var(--ember); } .fx-mats button:disabled { opacity:.35; }
+  .fx-mats button small { font-size:11px; color:var(--mute); } .fx-mats button.on small { color:var(--accent); } .fx-mats button:disabled { opacity:.35; }
   .fx-colsel { flex:none; max-width:120px; margin-left:8px; }
   #fxGauge { margin-top:10px; }
   .fxp { display:grid; grid-template-columns:1.5fr 1fr 1fr 1fr auto; gap:14px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
@@ -585,7 +697,7 @@
   /* PT loop */
   #ptWalletP, #ptMarketsP { margin-top:20px; }
   .mat { font-size:10.5px; font-weight:700; letter-spacing:.05em; border-radius:5px; padding:1px 6px; border:1px solid var(--line2); color:var(--fg2); white-space:nowrap; }
-  .mat.soon { color:var(--risky); border-color:rgba(255,122,26,.5); } .mat.done { color:#04140d; background:var(--safe); border-color:var(--safe); }
+  .mat.soon { color:var(--risky); border-color:rgba(135,203,170,.5); } .mat.done { color:#04140d; background:var(--safe); border-color:var(--safe); }
   .ptw { display:grid; grid-template-columns:1.4fr 1fr 1fr auto; gap:16px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
   .ptw:last-child { border-bottom:0; } .ptw small { display:block; font-size:12px; color:var(--mute); }
   .ov-warn { margin:0; padding:12px 22px; border-top:1px solid var(--line); font-size:13px; color:var(--risky); }
@@ -594,22 +706,79 @@
   .show-sm { display:none; }
   @container (max-width:940px) { .hide-md { display:none; } }
   @container (max-width:600px) { .hide-sm { display:none; } .show-sm { display:inline; } td.proto { white-space:normal; overflow-wrap:anywhere; } }
+  .fund-link { display:block; margin:12px auto; font-size:13px; }
+  :is(#fundDialog,#wdDialog) { padding:0; width:min(452px,94vw); max-height:90dvh; margin:auto; overflow:auto; color:var(--fg); background:#303030; }
+  :is(#fundDialog,#wdDialog)::backdrop { background:#000a; backdrop-filter:blur(6px); }
+  :is(#fundDialog,#wdDialog) .ticket-body { padding:18px; }
+  :is(#fundDialog,#wdDialog) p { overflow-wrap:anywhere; color:var(--fg2); font-size:13px; line-height:1.5; margin:12px 0; }
+  :is(#fundDialog,#wdDialog) .sel { width:100%; margin-bottom:10px; }
+  #fundBalance { float:right; }
+  :is(#fundDialog,#wdDialog) label { display:block; color:var(--fg2); font-size:13px; margin-bottom:6px; }
+  :is(#fundDialog,#wdDialog) .num { font-size:12px; color:var(--mute); }
+  :is(#fundDialog,#wdDialog) dd { overflow-wrap:anywhere; font-size:14px; }
+  :is(#fundDialog,#wdDialog) .bad { color:var(--sell); }
+  :is(#fundDialog,#wdDialog) .good { color:var(--buy); }
+  #wdTrack { position:fixed; bottom:60px; right:16px; z-index:45; background:#34483f; border-color:var(--accent); }
+  #fundTrack { position:fixed; bottom:14px; right:16px; z-index:45; background:#34483f; border-color:var(--accent); }
 </style>
 </head>
 <body>
+<dialog class="panel" id="walletDialog" aria-labelledby="walletTitle" aria-describedby="walletHint">
+  <div class="panel-h"><h2 id="walletTitle">Connect wallet</h2><button class="btn btn-sm" type="button" id="walletCancel">Cancel</button></div>
+  <p id="walletHint" role="status"></p>
+  <div id="walletChoices"></div>
+</dialog>
+<button type="button" id="wdTrack" class="btn btn-sm" hidden>Track withdrawal</button>
+<dialog class="panel" id="wdDialog" aria-labelledby="wdTitle">
+  <div class="panel-h"><h2 id="wdTitle">Withdraw</h2><button type="button" class="btn btn-sm" id="wdClose">Close</button></div>
+  <div class="ticket-body">
+    <section id="wdForm">
+      <div id="wdSubRow"><label for="wdSub">Derive subaccount</label><select class="sel" id="wdSub"></select></div>
+      <div class="field"><label for="wdAmount" id="wdAmountLabel">Withdrawal amount</label>
+        <div class="box"><input id="wdAmount" inputmode="decimal" placeholder="0.00" autocomplete="off" maxlength="40"><span class="unit" id="wdUnit">USDC</span></div>
+      </div>
+      <p id="wdAvailable"></p>
+      <div id="wdFeeRow"><label for="wdFee">Maximum Derive fee in USD</label>
+        <div class="box"><input id="wdFee" inputmode="decimal" value="1.50" maxlength="10"></div></div>
+      <label for="wdChain">Receive on</label><select class="sel" id="wdChain"></select>
+      <label for="wdToken">Receive token</label><select class="sel" id="wdToken"></select>
+    </section>
+    <p id="wdPath"></p>
+    <div id="wdReview"></div>
+    <p class="num" id="wdAddress"></p>
+    <p id="wdStatus" role="status"></p>
+    <button type="button" class="cta" id="wdGo">Review withdrawal</button>
+    <button type="button" class="link fund-link" id="wdStop" hidden>Stop tracking</button>
+  </div>
+</dialog>
+<button type="button" id="fundTrack" class="btn btn-sm" hidden>Track funding</button>
+<dialog class="panel" id="fundDialog" aria-labelledby="fundTitle">
+  <div class="panel-h"><h2 id="fundTitle">Add funds</h2><button type="button" class="btn btn-sm" id="fundClose">Close</button></div>
+  <div class="ticket-body">
+    <section id="fundForm">
+      <label for="fundChain">Pay from</label><select id="fundChain" class="sel"></select>
+      <label for="fundToken">Source token</label><select id="fundToken" class="sel"></select>
+      <div class="field"><label for="fundAmt">You send <span class="num" id="fundBalance"></span></label>
+        <div class="box"><input id="fundAmt" inputmode="decimal" placeholder="0.00" autocomplete="off" maxlength="42"><span class="unit" id="fundUnit"></span></div>
+      </div>
+      <p id="fundTarget"></p>
+      <div id="fundQuote"></div>
+    </section>
+    <p role="status" id="fundStatus"></p>
+    <p class="num" id="fundHash"></p>
+    <button type="button" class="cta" id="fundGo">Review route</button>
+    <button type="button" class="link fund-link" id="fundDismiss" hidden>Stop tracking</button>
+  </div>
+</dialog>
 <aside class="side" id="side" aria-label="Sections">
-  <a class="logo" href="#home" style="color:inherit;text-decoration:none"><b class="fire">V</b>ess</a>
+  <a class="logo" href="#home" style="color:inherit;text-decoration:none"><img src="/vess-logo.jpg" width="42" height="42" alt="">Vess</a>
   <nav class="side-nav">
     <a href="#home" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 01-1 1h-4v-6h-6v6H5a1 1 0 01-1-1z"/></svg>Home</a>
-    <div class="grp">Credit</div>
-    <a href="#borrow" data-view="borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4"/><path d="M5 19h14"/></svg>Borrow</a>
-    <a href="#lend" data-view="lend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V8m0 0l-4 4m4-4l4 4"/><path d="M5 5h14"/></svg>Lend</a>
-    <a href="#fixed" data-view="fixed"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M9 15l2 2 4-4"/></svg>Fixed Rate<em class="new">MIDNIGHT</em></a>
-    <a href="#pt" data-view="pt"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M9.5 3h5"/></svg>PT Loop<em class="new">PENDLE</em></a>
-    <a href="#leverage" data-view="lev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 4 7-8"/><path d="M15 8h5v5"/></svg>Leverage</a>
+    <a href="#portfolio" data-view="portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a9 9 0 1 0 11 11H10z"/><path d="M14 3v7h7a8.2 8.2 0 0 0-7-7z"/></svg>Portfolio</a>
+    <a href="#credit" data-view="credit"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Credit</a>
     <div class="grp">Trade</div>
     <a href="#perps" data-view="perps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="M8 15l3-4 3 2 4-6"/></svg>Perps<em class="new">6 VENUES</em></a>
-    <a href="#options" data-view="options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16"/><path d="M6 14l4-6 4 4 4-6"/><circle cx="18" cy="6" r="1.5"/></svg>Options<em class="new">5 VENUES</em></a>
+    <a href="#options" data-view="options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16"/><path d="M6 14l4-6 4 4 4-6"/><circle cx="18" cy="6" r="1.5"/></svg>Options</a>
     <a href="#swap" data-view="swap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11m0 0l-3.5-3.5M18 7l-3.5 3.5"/><path d="M17 17H6m0 0l3.5 3.5M6 17l3.5-3.5"/></svg>Swap &amp; Bridge</a>
     <div class="grp">Coming soon</div>
     <span class="soon" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-8"/><path d="M12 13c0-4 3-7 7-7 0 4-3 7-7 7zm0 0c0-3-2-5-6-5 0 3 2 5 6 5z"/></svg>Yields<em>SOON</em></span>
@@ -627,6 +796,13 @@
     </div>
   </header>
 <div class="wrap">
+  <nav class="market-nav" id="creditNav" aria-label="Credit markets" data-on="lend borrow pt lev fixed" hidden>
+    <a href="#lend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V8m0 0l-4 4m4-4l4 4M5 5h14"/></svg>Lend</a>
+    <a href="#borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>Borrow</a>
+    <a href="#pt"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M9.5 3h5"/></svg>PT Loop</a>
+    <a href="#leverage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 4 7-8M15 8h5v5"/></svg>Leverage</a>
+    <a href="#fixed"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M9 15l2 2 4-4"/></svg>Fixed Rates</a>
+  </nav>
   <section class="mapwrap" data-on="home">
     <div class="map-head">
       <div><h1>Where should your money <span class="fire">go?</span></h1>
@@ -646,27 +822,48 @@
     </div>
   </section>
 
-  <div class="home" data-on="home" id="homeView">
-    <div class="home-main">
-      <div class="hbar"><span class="chip" id="hWallet"><i></i>No wallet</span><select class="sel" id="hChain" aria-label="Network"><option value="">All chains</option></select>
-        <button class="btn btn-sm" id="hRefresh" type="button">Refresh</button><span class="muted" id="hState" style="font-size:12.5px"></span></div>
-      <section class="panel">
-        <div class="panel-h"><h2>Portfolio</h2><span class="muted" id="hNets"></span></div>
-        <div class="pf" id="hPortfolio"></div>
-      </section>
-      <section class="panel">
+  <div class="home" data-on="home portfolio" id="homeView">
+    <div class="hbar">
+      <span class="chip" id="hWallet"><i></i>No wallet</span>
+      <select class="sel" id="hChain" aria-label="Network"><option value="">All networks &amp; exchanges</option></select>
+      <button class="btn btn-sm" id="hRefresh" type="button" hidden>Refresh</button>
+      <span class="muted" id="hState"></span>
+    </div>
+    <section class="panel pf-summary" aria-label="Portfolio summary">
+      <div class="pf pf-welcome" id="hWelcome">
+        <div><strong>Your portfolio</strong>See wallet tokens, exchange balances and credit positions.</div>
+        <button class="btn" onclick="connect()">Connect wallet</button>
+      </div>
+      <div class="pf" id="hPortfolio" hidden></div>
+      <p class="hnote" id="hNote" hidden></p>
+    </section>
+    <section class="panel" id="hBreakdown" aria-labelledby="hBreakdownTitle">
+      <div class="panel-h">
+        <h2 id="hBreakdownTitle">Token breakdown</h2>
+        <div class="tabs" id="hBalanceTabs" aria-label="Balances">
+          <button type="button" data-scope="wallet" aria-pressed="true" class="on">Wallet</button>
+          <button type="button" data-scope="all" aria-pressed="false">All holdings</button>
+        </div>
+      </div>
+      <div class="pf-tools">
+        <input id="hSearch" type="search" placeholder="Search token or network" aria-label="Search tokens, networks or addresses" autocomplete="off">
+        <span id="hTokTotal" class="num"></span>
+      </div>
+      <div class="pf-line pf-labels"><span>Token / Network</span><span>Balance</span><span>Value (USD)</span></div>
+      <ul id="hBalances" aria-label="Token balances"></ul>
+      <p id="hBalanceState" class="muted" role="status">Connect a wallet to view your tokens.</p>
+    </section>
+    <aside id="hExchangePanel" class="panel">
+      <div class="panel-h"><h2>Exchanges</h2><span class="muted" id="hExchangeTotal"></span></div>
+      <ul class="toks" id="hExchanges"></ul>
+    </aside>
+    <section class="panel pf-positions">
         <div class="panel-h"><h2>Positions</h2><div class="tabs" id="hTabs" role="tablist"></div></div>
         <div class="table-wrap"><table>
           <thead><tr><th>Protocol</th><th class="hide-sm">Type</th><th class="r">Supplied</th><th class="r hide-sm">Borrowed</th>
             <th class="hide-sm hide-md" title="How much of the liquidation limit the loan uses.">Health</th><th class="r hide-sm">APY</th><th></th></tr></thead>
           <tbody id="hRows"></tbody></table></div>
       </section>
-    </div>
-    <aside class="panel">
-      <div class="panel-h"><h2>Wallet</h2><span class="muted" id="hTokTotal"></span></div>
-      <ul class="toks" id="hToks"></ul>
-      <p class="hnote" id="hNote" hidden></p>
-    </aside>
   </div>
 
   <div class="perps" data-on="perps" id="perpsView">
@@ -723,8 +920,9 @@
           <p class="fine" id="ppFine"></p>
           <div class="pp-dep" id="ppMove" hidden><span id="ppMvTxt"></span>
             <div class="row"><input id="ppMvAmt" type="number" min="0" step="any" placeholder="USDC" inputmode="decimal" aria-label="USDC to move"><button class="btn btn-sm" type="button" id="ppMvTo">Move</button><button class="btn btn-sm" type="button" id="ppMvBack">Back to main</button></div></div>
-          <div class="pp-dep" id="ppDep" hidden><b style="color:var(--fg)">Fund your Hyperliquid account</b><br>Sends native USDC from Arbitrum to Hyperliquid's bridge. Arrives in about a minute; minimum 5 USDC (smaller deposits are lost by the bridge).
-            <div class="row"><input id="ppDepAmt" type="number" min="5" step="any" placeholder="USDC" inputmode="decimal" aria-label="USDC to deposit"><button class="btn btn-sm" type="button" id="ppDepGo">Deposit</button></div></div>
+          <button type="button" class="link fund-link" id="poolPayout" hidden>Move available USDC to another network</button>
+        <div class="pp-dep" id="ppDep" hidden><b style="color:var(--fg)">Fund your Hyperliquid account</b><br>Sends native USDC from Arbitrum to Hyperliquid's bridge. Arrives in about a minute; minimum 5 USDC (smaller deposits are lost by the bridge).
+            <div class="row"><input id="ppDepAmt" type="number" min="5" step="any" placeholder="USDC" inputmode="decimal" aria-label="USDC to deposit"><button class="btn btn-sm" type="button" id="ppDepGo">Deposit</button></div><button type="button" class="link fund-link" id="ppCross">Deposit from another network</button><button type="button" class="btn btn-sm" id="hlWithdraw">Withdraw USDC</button></div>
         </div>
       </aside>
       <section class="panel pp-pos">
@@ -734,26 +932,47 @@
     </div>
   </div>
 
-  <section class="op-top" data-on="options">
-    <h1>Options <span class="muted">best price across Derive, Aevo, Paradex, Hypercall and CallPut</span></h1>
-  </section>
-  <div class="op-wrap" data-on="options">
-    <section class="panel op-main">
-      <div class="op-step"><span class="op-n">1</span><span class="op-lbl">Asset</span><div class="tabs op-unders" id="opUnders"></div><span class="op-spot" id="opSpot"></span></div>
-      <div class="op-step"><span class="op-n">2</span><span class="op-lbl">Expiry</span><div class="chips op-days" id="opDays"></div></div>
-      <div class="op-step"><span class="op-n">3</span><span class="op-lbl">Direction</span><div class="chips op-dirs" id="opDirs"></div></div>
-      <div class="op-step"><span class="op-n op-n2">⇄</span><span class="op-lbl">Venues</span><div class="chips op-days op-vens" id="opVenue"></div></div>
-      <div class="op-explain"><p id="opExplain"></p><span class="muted op-note" id="opNote"></span><button type="button" class="link" id="opAllK">Show all strikes</button></div>
-      <div class="op-chain" id="opChain"></div>
-    </section>
-    <aside class="panel ticket op-ticket" id="opTicket"></aside>
-  </div>
-  <section class="panel" data-on="options" id="opPosP">
-    <div class="panel-h"><h2>My options <span class="muted" id="opPosNote"></span></h2><button class="btn btn-sm" type="button" id="opRefresh">Refresh</button></div>
-    <div id="opPos"></div>
-  </section>
-  <section class="panel" data-on="options" style="margin-top:14px;padding:14px 20px">
-    <div class="muted" style="margin-bottom:8px">Also on onchain options (no third-party trading yet, opens their app):</div><div class="op-links" id="opLinks"></div>
+  <section data-on="options" hidden>
+    <nav class="market-nav op-nav" id="opNav" aria-label="Options strategies">
+      <a href="#options">Covered Calls<small>Rysk</small></a>
+      <a href="#options/puts">Cash-Secured Puts<small>Rysk</small></a>
+      <a href="#options/ladder">Traditional Ladder<small>Derive</small></a>
+    </nav>
+    <div id="ryskView">
+      <div id="ryskStatus" class="muted" role="status">Loading Rysk markets…</div>
+      <div class="op-wrap" id="ryskMarkets" hidden>
+        <section class="panel">
+          <div class="panel-h"><h2 id="ryskTitle"></h2><span class="num" id="ryskSpot"></span></div>
+          <div class="ticket-body">
+            <div class="rysk-filters">
+              <label>Network<select class="sel" id="ryskNetwork"></select></label>
+              <label>Asset<select class="sel" id="ryskAsset"></select></label>
+              <label><span id="ryskCurrencyLabel"></span><select class="sel" id="ryskCurrency"></select></label>
+            </div>
+            <div class="chips op-days" id="ryskDays" aria-label="Expiry"></div>
+            <div class="rysk-row muted"><span>Strike</span><span>From spot</span><span>Est. APR</span></div>
+            <div id="ryskStrikes"></div>
+          </div>
+        </section>
+        <aside class="panel ticket op-ticket rysk-summary" id="ryskSummary"></aside>
+      </div>
+    </div>
+    <div id="deriveView" hidden>
+      <div class="op-wrap">
+        <section class="panel op-main">
+          <div class="op-step"><span class="op-n">1</span><span class="op-lbl">Asset</span><div class="tabs op-unders" id="opUnders"></div><span class="op-spot" id="opSpot"></span></div>
+          <div class="op-step"><span class="op-n">2</span><span class="op-lbl">Expiry</span><div class="chips op-days" id="opDays"></div></div>
+          <div class="op-step"><span class="op-n">3</span><span class="op-lbl">Direction</span><div class="chips op-dirs" id="opDirs"></div></div>
+          <div class="op-explain"><p id="opExplain"></p><span class="muted op-note" id="opNote"></span><button type="button" class="link" id="opAllK">Show all strikes</button></div>
+          <div class="op-chain" id="opChain"></div>
+        </section>
+        <aside class="panel ticket op-ticket" id="opTicket"></aside>
+      </div>
+      <section class="panel" id="opPosP">
+        <div class="panel-h"><h2>My Derive positions <span class="muted" id="opPosNote"></span></h2><button class="btn btn-sm" type="button" id="opRefresh">Refresh</button></div>
+        <div id="opPos"></div>
+      </section>
+    </div>
   </section>
 
   <div class="swapv" data-on="swap" id="swapView">
@@ -813,6 +1032,7 @@
           <div class="gauge" id="fxGauge" aria-hidden="true"></div><div class="note" id="fxColHint"></div></div>
         <dl class="facts" id="fxSum"></dl>
         <button class="cta" id="fxGo" type="button">Lend</button>
+        <button type="button" class="link fund-link" id="fxFund">Fund from another network</button>
         <p class="fine" id="fxFine"></p>
       </div>
     </aside>
@@ -856,6 +1076,7 @@
         <dl class="facts" id="ptSum"></dl>
         <div class="kv" style="margin-top:12px"><span>Slippage</span><span class="chips" id="ptSlip" style="margin:0"><button type="button" data-s="0.002">0.2%</button><button type="button" data-s="0.005">0.5%</button><button type="button" data-s="0.01">1%</button></span></div>
         <button class="cta" id="ptGo" type="button">Open</button>
+        <button type="button" class="link fund-link" id="ptFund">Fund from another network</button>
         <p class="fine" id="ptFine"></p>
       </div>
     </aside>
@@ -959,6 +1180,7 @@
         <div class="route" id="levRoute"></div>
         <dl class="facts" id="levSum"></dl>
         <button class="cta" id="levGo" type="button">Open</button>
+        <button type="button" class="link fund-link" id="levFund">Fund from another network</button>
         <p class="fine" id="levFine"></p>
       </div>
     </aside>
@@ -1033,7 +1255,7 @@
       <div class="panel-h"><h2>My loans <span class="muted" id="posChain"></span></h2><button id="refreshPos" class="btn btn-sm">Refresh</button></div>
       <div id="positions"></div>
     </section>
-    <section class="panel" data-on="home borrow lev lend perps swap pt fixed options">
+    <section class="panel" data-on="home portfolio borrow lev lend perps swap pt fixed options">
       <div class="panel-h"><h2>Activity</h2><span class="muted">Every wallet step, newest first</span></div>
       <ol id="log"><li id="logEmpty"><span class="muted">Nothing yet.</span></li></ol>
     </section>
@@ -1088,8 +1310,8 @@ function candidates() {
 const colUsd = () => (+$('collateral').value || 0) * (data.ethUsd || 0);
 const yourLtv = r => { const c = colUsd(); return c ? (+$('amount').value || 0) / c : Infinity; };
 // share of the protocol's limit the loan would use
-// heat colour for position t (0..1) along cream → amber → ember → red
-const HEAT = [[0, [241, 217, 181]], [.55, [255, 192, 69]], [.8, [255, 122, 26]], [1, [255, 59, 47]]];
+// Position risk scale from mint to rose.
+const HEAT = [[0, [163, 223, 197]], [.55, [162, 199, 232]], [.8, [241, 214, 158]], [1, [255, 136, 151]]];
 function heat(t) {
   const j = HEAT.findIndex(([x]) => x >= t), [x1, c1] = HEAT[Math.max(j, 1)], [x0, c0] = HEAT[Math.max(j, 1) - 1], f = (t - x0) / (x1 - x0 || 1);
   return `rgb(${c0.map((v, i) => Math.round(v + (c1[i] - v) * f)).join(',')})`;
@@ -1146,6 +1368,7 @@ function render() {
         : k.level === 'over' && amt > 0 ? `<p class="note over">More than ${p} allows for ${esc(col.toLocaleString())} ETH. Borrow less or lock more ETH.</p>`
         : fin ? `<p class="note">ETH can fall ${Math.round(fall * 100)}% from ${money(data.ethUsd)} before liquidation.</p>` : ''}
       <button class="cta ${k.level === 'risky' ? 'warn' : ''}" data-i="0" ${blocked ? 'disabled' : ''}>${busy ? 'Waiting for your wallet…' : k.level === 'over' ? 'Borrow less or lock more ETH' : !(amt > 0) ? 'Enter an amount' : `Borrow ${esc(amt.toLocaleString())} ${esc(best.asset.symbol)} on ${p}`}</button>
+      <button type="button" class="link fund-link" data-bfund="0">Fund collateral from another network</button>
       <p class="fine">You'll confirm 1–4 steps in your wallet. Network fees extra.</p>`;
   } else {
     $('best').innerHTML = data.rates.length
@@ -1164,9 +1387,13 @@ function render() {
       <td class="r num hide-sm">${pct(r.ltv)}</td>
       <td class="r num hide-sm hide-md">${fmtUsd(r.liquidityUsd)}</td>
       <td class="hide-sm used">${amt > 0 && isFinite(k.used) ? `<span class="mini" aria-hidden="true">${gauge(k.used, 5)}</span><span class="num lv-${k.level}">${k.level === 'over' ? 'Over' : Math.round(k.used * 100) + '%'}</span>` : '—'}</td>
-      <td class="r"><button class="btn btn-sm" data-i="${i}" ${k.level === 'over' ? 'disabled title="Over this market\'s limit with your collateral"' : ''}>Borrow</button></td></tr>`;
+      <td class="r"><button class="btn btn-sm" data-i="${i}" ${k.level === 'over' ? 'disabled title="Over this market\'s limit with your collateral"' : ''}>Borrow</button> <button type="button" class="link" data-bfund="${i}">Fund</button></td></tr>`;
   }).join('') : `<tr><td colspan="8" class="empty">No market can lend this amount. Try a smaller amount or another network.</td></tr>`;
 
+  document.querySelectorAll('[data-bfund]').forEach(b => b.onclick = () => {
+    const r = list[+b.dataset.bfund];
+    openFunding(Funding.wallet(r.protocol + ' collateral', r.chainId, r.collateral));
+  });
   document.querySelectorAll('button[data-i]').forEach(b => { if (busy) b.disabled = true; b.onclick = () => borrow(list[+b.dataset.i]); });
   renderChainPicker();
   const errs = Object.keys(data.errors || {}).map(k => `${k} unavailable`).join(', ');
@@ -1209,16 +1436,33 @@ document.addEventListener('keydown', e => {
   }
 });
 
+let ratesTimer, loadingRates = false;
 async function load() {
+  if (loadingRates) return;
+  loadingRates = true;
+  clearTimeout(ratesTimer);
   try {
-    data = await (await fetch('/api/rates')).json();
+    const next = await (await fetch('/api/rates')).json();
+    if (!Array.isArray(next.rates)) throw new Error(next.error?.message || 'Invalid rates response');
+    const ptArrived = !data.pt?.length && next.pt?.length;
+    if (account && !data.rates.length && next.rates.length) window.homeDirty?.();
+    data = next;
     if (FORK) { data.rates = data.rates.filter(r => r.chainId === 1); data.lend = (data.lend || []).filter(r => r.chainId === 1); data.pt = (data.pt || []).filter(r => r.chainId === 1); data.fixed = (data.fixed || []).filter(r => r.chainId === 1); } // the fork only copies Ethereum
     const sel = $('chain'), cur = sel.value;
     const chains = [...new Map(data.rates.map(r => [r.chainId, r.chain])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     sel.innerHTML = '<option value="">All networks</option>' + chains.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
     sel.value = cur;
+    if (ptArrived && account) {
+      window.homeDirty?.();
+      window.loadPT?.();
+    }
     render();
   } catch (e) { $('status').innerHTML = `<span class="lv-over">Can't reach the rates server: ${esc(e.message)}</span>`; }
+  finally {
+    loadingRates = false;
+    const delay = data.pending?.length ? 3000 : 60_000;
+    ratesTimer = setTimeout(() => document.visibilityState === 'visible' && load(), delay);
+  }
 }
 
 // ---------- wallet ----------
@@ -1245,35 +1489,18 @@ const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 56: 'BSC', 137: 'Polygon', 143: 
   8453: 'Base', 9745: 'Plasma', 42161: 'Arbitrum', 42220: 'Celo', 43114: 'Avalanche', 57073: 'Ink', 59144: 'Linea' };
 const chainLabel = id => CHAINS[id] || 'chain ' + id;
 
-async function signer() {
-  if (!window.ethereum) throw new Error('No wallet found. Install MetaMask or Rabby.');
-  return new ethers.BrowserProvider(window.ethereum).getSigner();
-}
-async function connect() {
-  try { if (FORK) await switchChain(1); // fork mode: put the wallet on Anvil Fork right away
-    account = await (await signer()).getAddress(); $('connect').textContent = account.slice(0, 6) + '…' + account.slice(-4); $('connect').classList.add('connected'); $('connect').title = 'Click to disconnect'; window.renderHome?.(); window.renderSwap?.(); await loadPositions(); }
-  catch (e) { log(e.shortMessage || e.message, 'bad'); }
-}
-// Click again while connected = disconnect. revokePermissions (MetaMask/Rabby) stops the auto-reconnect on reload.
-async function disconnect() {
-  try { await window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }); } catch {}
-  account = null; positions = []; $('connect').textContent = 'Connect wallet'; $('connect').classList.remove('connected');
-  $('walletChain').hidden = true; renderPositions(); window.renderHome?.(); log('Wallet disconnected.');
-}
 $('connect').onclick = () => account ? disconnect() : connect();
 $('refreshPos').onclick = loadPositions;
-window.ethereum?.on?.('chainChanged', () => account && loadPositions());
-window.ethereum?.on?.('accountsChanged', a => { account = a[0] || null; account ? connect() : loadPositions(); });
 
 // ?fork: local anvil fork of Ethereum on chain 31337, added to the wallet as its own network
 // (MetaMask won't keep a custom RPC on its built-in Ethereum network). Page treats 31337 as Ethereum.
 const FORK = new URLSearchParams(location.search).has('fork') ? 31337 : 0;
-async function switchChain(id) {
+async function switchChain(id, provider = walletProvider()) {
   if (FORK && id === 1) id = FORK;
   const hex = '0x' + id.toString(16);
-  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
+  try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
   catch (e) {
-    if (id === FORK) return window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: hex, chainName: 'Anvil Fork',
+    if (id === FORK) return provider.request({ method: 'wallet_addEthereumChain', params: [{ chainId: hex, chainName: 'Anvil Fork',
       rpcUrls: ['http://127.0.0.1:8545'], nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 } }] }); // adds + switches
     throw new Error(`Switch your wallet to chain ${id} (add it to your wallet first if missing).`); }
 }
@@ -1285,8 +1512,8 @@ let batch = null;
 async function openBatch() {
   batch = null;
   try {
-    const chain = await window.ethereum.request({ method: 'eth_chainId' });
-    const c = (await window.ethereum.request({ method: 'wallet_getCapabilities', params: [account, [chain]] }))?.[chain] || {};
+    const chain = await walletProvider().request({ method: 'eth_chainId' });
+    const c = (await walletProvider().request({ method: 'wallet_getCapabilities', params: [account, [chain]] }))?.[chain] || {};
     if (['supported', 'ready'].includes(c.atomic?.status) || c.atomicBatch?.supported) batch = [];
   } catch {} // wallet doesn't speak EIP-5792
   log(batch ? 'Your wallet can do this in one confirmation.' : 'Your wallet confirms each step separately.');
@@ -1294,14 +1521,14 @@ async function openBatch() {
 async function flushBatch(what) {
   const calls = batch; batch = null;
   if (!calls?.length) return;
-  const chainId = await window.ethereum.request({ method: 'eth_chainId' });
+  const chainId = await walletProvider().request({ method: 'eth_chainId' });
   log(`${what}: ${calls.map(c => c.label).join(' → ')}. Confirm once in wallet…`);
-  const res = await window.ethereum.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId, from: account, atomicRequired: true,
+  const res = await walletProvider().request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId, from: account, atomicRequired: true,
     calls: calls.map(c => ({ to: c.to, data: c.data, value: ethers.toQuantity(c.value) })) }] });
   const id = typeof res === 'string' ? res : res.id;
   for (;;) { // status: 100 pending, 200 confirmed, 4xx/5xx/6xx failed (older wallets: 'PENDING' / 'CONFIRMED')
     await new Promise(r => setTimeout(r, 1500));
-    const st = await window.ethereum.request({ method: 'wallet_getCallsStatus', params: [id] });
+    const st = await walletProvider().request({ method: 'wallet_getCallsStatus', params: [id] });
     const failed = st.status >= 400 || st.status === 'FAILED' || st.receipts?.some(r => r.status === '0x0');
     if (failed) throw new Error(`${what} reverted. Nothing was changed (all steps run together or not at all).`);
     if (st.status === 200 || st.status === 'CONFIRMED') { log(`${what}: confirmed ✓ ${st.receipts?.[0]?.transactionHash || ''}`, 'ok'); return st.receipts?.at(-1)?.transactionHash; }
@@ -1350,6 +1577,7 @@ async function unwrap(s, r, amt) {
 }
 
 async function borrow(r) {
+  if (!account) return connect();
   const amount = $('amount').value, col = $('collateral').value;
   if (!(+amount > 0) || !(+col > 0)) return log('Enter a borrow amount and ETH collateral.', 'bad');
   const l = yourLtv(r);
@@ -1397,9 +1625,12 @@ async function scanLoans(p, chainId, me) {
     const pool = new ethers.Contract(addr, POOL, p), acct = await pool.getUserAccountData(me);
     if (acct.totalCollateralBase === 0n && acct.totalDebtBase === 0n) return;
     const pr = rows.filter(r => r.tx.pool === addr);
-    const col = await bal((await pool.getReserveData(pr[0].collateral.address)).aToken);
-    const owed = (await Promise.all(pr.map(async r => ({ r, col, debt: await bal((await pool.getReserveData(r.asset.address)).variableDebtToken) })))).filter(x => x.debt > 0n);
-    if (owed.length) found.push(...owed); else if (col > 0n) found.push({ r: pr[0], debt: 0n, col });
+    const receipt = (await pool.getReserveData(pr[0].collateral.address)).aToken, col = await bal(receipt);
+    const owed = (await Promise.all(pr.map(async r => {
+      const liability = (await pool.getReserveData(r.asset.address)).variableDebtToken;
+      return { r, col, receipt, liability, debt: await bal(liability) };
+    }))).filter(x => x.debt > 0n);
+    if (owed.length) found.push(...owed); else if (col > 0n) found.push({ r: pr[0], debt: 0n, col, receipt });
   }));
   // Morpho: one position per market
   await Promise.all(rows.filter(r => r.tx.kind === 'morpho').map(async r => {
@@ -1424,14 +1655,19 @@ async function scanLoans(p, chainId, me) {
 }
 
 async function loadPositions() {
+  const revision = walletRevision, owner = account;
   if (!account) { positions = []; return renderPositions(); }
   try {
-    const p = new ethers.BrowserProvider(window.ethereum), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    const p = new ethers.BrowserProvider(walletProvider()), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    if (revision !== walletRevision) return;
     walletChainId = chainId;
     const chainName = chainLabel(chainId);
     $('posChain').textContent = `on ${chainName}`; $('walletChain').textContent = chainName; $('walletChain').hidden = false;
-    positions = await scanLoans(p, chainId, account);
-    await Promise.all([window.loadDeposits?.(), window.loadPT?.()]); window.homeDirty?.();
+    const loans = await scanLoans(p, chainId, owner);
+    if (revision !== walletRevision) return;
+    positions = loans;
+    await Promise.all([window.loadDeposits?.(), window.loadPT?.()]);
+    if (!['portfolio', 'home'].includes(document.body.dataset.view)) window.homeDirty?.();
   } catch (e) { log('Could not load positions: ' + (e.shortMessage || e.message), 'bad'); }
   renderPositions();
 }
@@ -1593,6 +1829,7 @@ async function renderLev() {
   document.querySelectorAll('#levTabs button').forEach(b => b.classList.toggle('on', b.dataset.t === lev.tab));
   $('levTitle').textContent = has ? 'Manage' : 'Open position';
   $('levMkt').innerHTML = `<span><b>${esc(r.protocol)} · ${esc(r.chain)}</b><small>${esc(r.market)} · ETH → ${esc(r.asset.symbol)}</small></span><span class="num">borrow ${pct(r.apy)}<br>ETH earns ${pct(r.colApy || 0)}</span>`;
+  $('levFund').hidden = mode !== 'open';
   $('levDepF').hidden = mode !== 'open'; $('levLF').hidden = mode === 'close';
   $('levDepHint').textContent = dep ? `≈ ${money(dep * data.ethUsd)} at ${money(data.ethUsd)} per ETH` : 'How much ETH to put in.';
   const n = plan?.legs.length || 0, up = plan?.legs[0]?.borrow != null;
@@ -1636,6 +1873,7 @@ $('levGo').onclick = () => { const r = levMarket(); if (r) runLev(r, levPos(r) ?
 
 // mode: 'open' (deposit + lever up) | 'adjust' (to lev.L, either way) | 'close' (unwind fully, ETH back to the wallet)
 async function runLev(r, mode) {
+  if (!account) return connect();
   const e = levPos(r), P = data.ethUsd;
   busy = true; render(); renderPositions();
   try {
@@ -1702,37 +1940,50 @@ async function runLev(r, mode) {
 
 // views
 // Each section carries data-on="<views>"; the sidebar link's hash picks the view. Other hashes (#tab-positions…) keep the current view.
-const VIEWS = { '': 'home', '#home': 'home', '#borrow': 'borrow', '#lend': 'lend', '#leverage': 'lev', '#perps': 'perps', '#swap': 'swap', '#pt': 'pt', '#fixed': 'fixed', '#options': 'options' }, TITLES = { options: 'Options', fixed: 'Fixed Rate', pt: 'PT Loop', swap: 'Swap & Bridge', home: 'Home', borrow: 'Borrow', lend: 'Lend', lev: 'Leverage', perps: 'Perps' };
+const VIEWS = { '': 'home', '#home': 'home', '#portfolio': 'portfolio', '#credit': 'lend', '#borrow': 'borrow', '#lend': 'lend', '#leverage': 'lev', '#perps': 'perps', '#swap': 'swap', '#pt': 'pt', '#fixed': 'fixed', '#options': 'options', '#options/puts': 'options', '#options/ladder': 'options' };
+const TITLES = { home: 'Home', portfolio: 'Portfolio', credit: 'Credit', perps: 'Perps', options: 'Options', swap: 'Swap & Bridge' };
 function setView() {
   const v = VIEWS[location.hash] || document.body.dataset.view || 'home', changed = v !== document.body.dataset.view;
   document.body.dataset.view = v; document.body.classList.remove('nav-open');
   document.querySelectorAll('[data-on]').forEach(el => el.hidden = !el.dataset.on.split(' ').includes(v));
-  document.querySelectorAll('.side-nav a[data-view]').forEach(a => a.classList.toggle('on', a.dataset.view === v));
-  $('pageTitle').textContent = TITLES[v];
-  if (changed && VIEWS[location.hash] !== undefined) scrollTo(0, 0);
-  renderLev(); window.renderLend?.(); window.renderHome?.(); window.renderPerps?.(); window.renderSwap?.(); window.renderPT?.(); window.renderFixed?.(); window.renderOptions?.();
+  const section = $('creditNav').hidden ? v : 'credit';
+  document.querySelectorAll('.side-nav a[data-view]').forEach(a => a.classList.toggle('on', a.dataset.view === section));
+  document.querySelectorAll('#creditNav a').forEach(a => {
+    if (VIEWS[a.hash] === v) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  $('pageTitle').textContent = TITLES[section];
+  if ((changed || v === 'options') && VIEWS[location.hash] !== undefined) scrollTo(0, 0);
+  window.renderHome?.(); renderLev(); window.renderLend?.(); window.renderPerps?.(); window.renderSwap?.(); window.renderPT?.(); window.renderFixed?.(); window.renderOptions?.();
 }
 $('burger').onclick = () => document.body.classList.add('nav-open');
 $('scrim').onclick = () => document.body.classList.remove('nav-open');
+$('side').addEventListener('click', e => {
+  if (e.target.closest('a')) document.body.classList.remove('nav-open');
+});
 window.addEventListener('hashchange', setView); setView();
 
 ['asset', 'amount', 'chain'].forEach(id => $(id).oninput = render);
 $('collateral').oninput = () => { colAuto = false; render(); };
 // poll only while the tab is visible; the CDN copy changes at most once a minute
 renderPositions();
-load().then(() => window.ethereum?.request({ method: 'eth_accounts' }).then(a => a[0] && connect()));
-setInterval(() => document.visibilityState === 'visible' && load(), 60_000);
+load();
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && load());
 </script>
+<script src="wallet.js?v=2"></script>
 <script src="lend.js"></script>
-<script src="home.js"></script>
 <script src="hl.js"></script>
 <script src="venues.js"></script>
 <script src="perps.js"></script>
 <script src="swap.js"></script>
+<script src="funding.js?v=2"></script>
 <script src="pt.js"></script>
 <script src="fixed.js"></script>
 <script src="optvenues.js"></script>
+<script src="rysk.js"></script>
 <script src="options.js"></script>
+<script src="withdraw.js"></script>
+<script src="portfolio.js?v=2"></script>
+<script src="home.js?v=2"></script>
 </body>
 </html>

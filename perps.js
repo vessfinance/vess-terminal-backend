@@ -43,7 +43,8 @@ function chartSrc(r) {
 
 // ---------- data ----------
 async function loadAgg() {
-  const d = await (await fetch('/api/perps')).json(); if (!d.rows) throw new Error(d.error || 'no markets');
+  const d = await (await fetch('/api/perps')).json();
+  if (!d.rows) throw new Error(d.error?.message || 'No perp markets available');
   pp.agg = d; pp.aggAt = Date.now();
   pp.gnsPairs = Object.fromEntries(d.rows.filter(r => r.v === 'gtrade').map(r => [r.id, r]));
   // first paint: Hyperliquid markets from our cached list (Hyperliquid's own API is ~1.3 s away); live data replaces it on the next tick
@@ -68,6 +69,7 @@ async function loadUser() {
     pp.userFor = user;
     const [fee, agents, approved, mode] = await Promise.all([HL.info({ type: 'userFees', user }).catch(() => null), HL.info({ type: 'extraAgents', user }).catch(() => []),
       HL.info({ type: 'maxBuilderFee', user, builder: BUILDER }).catch(() => 0), HL.info({ type: 'userAbstraction', user }).catch(() => null)]);
+    if (user !== account?.toLowerCase()) return;
     if (fee?.userCrossRate) pp.fee = +fee.userCrossRate;
     const key = agentKey(); pp.agentOk = !!key && agents.some(a => a.address.toLowerCase() === new ethers.Wallet(key).address.toLowerCase());
     pp.approved = +approved || 0;
@@ -77,6 +79,7 @@ async function loadUser() {
   const dexs = hlDexes(), [sts, orders, spot] = await Promise.all([Promise.all(dexs.map(d => HL.info(d ? { type: 'clearinghouseState', user, dex: d } : { type: 'clearinghouseState', user }).catch(() => null))),
     Promise.all([...new Set(['', dex])].map(d => HL.info(d ? { type: 'frontendOpenOrders', user, dex: d } : { type: 'frontendOpenOrders', user }).catch(() => []))),
     pp.unified ? HL.info({ type: 'spotClearinghouseState', user }).catch(() => null) : null]);
+  if (user !== account?.toLowerCase()) return;
   pp.dst = Object.fromEntries(dexs.map((d, i) => [d, sts[i]])); pp.st = pp.dst[''];
   pp.orders = orders.flat();
   if (spot) { const u = spot.balances?.find(b => b.coin === 'USDC'); pp.spotUsdc = u ? +u.total - +u.hold : 0; }
@@ -86,10 +89,12 @@ const hlEquity = () => Object.values(pp.dst).reduce((a, s) => a + +(s?.marginSum
 const hlPositions = () => Object.values(pp.dst).flatMap(s => (s?.assetPositions || []).map(x => x.position));
 async function loadPools(force) {
   if (!account || (!force && Date.now() - pp.pool.at < 12e3)) return;
+  const owner = account;
   pp.pool.at = Date.now();
   const all = pp.agg?.gmxAll || {}, priceOf = s => aggRows().find(r => r.s === s && r.v === 'gmx')?.px || aggRows().find(r => r.s === s)?.px || 0;
   const [g, t, usdc] = await Promise.all([gmxPositions(account, all, priceOf).catch(() => ({ pos: [], pending: [] })),
     gnsPositions(account, pp.gnsPairs || {}, (s, p) => p.px).catch(() => ({ pos: [], pending: [] })), arbUsdc(account).catch(() => null)]);
+  if (owner !== account) return;
   pp.pool = { ...pp.pool, pos: [...g.pos, ...t.pos], pending: [...g.pending, ...t.pending], usdc };
 }
 // Orders carry the builder code only once the builder address qualifies (≥100 USDC) and the user approved its fee;
@@ -127,13 +132,13 @@ async function enableTrading() {
     if (pp.builderOk && pp.approved < BUILDER_F) {
       log(`Approve Vess's ${BUILDER_MAX} trading fee in your wallet (one time)…`);
       const a = { type: 'approveBuilderFee', maxFeeRate: BUILDER_MAX, builder: BUILDER, nonce: Date.now() };
-      await HL.exchange(a, a.nonce, await HL.signUser(window.ethereum, account, a));
+      await HL.exchange(a, a.nonce, await HL.signUser(walletProvider(), account, a));
       pp.approved = BUILDER_F;
     }
     if (!pp.agentOk) {
       log('Approve a trading key for Vess in your wallet (one time). It can place orders but never withdraw…');
       const w = ethers.Wallet.createRandom(), a = { type: 'approveAgent', agentAddress: w.address.toLowerCase(), agentName: 'Vess', nonce: Date.now() };
-      await HL.exchange(a, a.nonce, await HL.signUser(window.ethereum, account, a));
+      await HL.exchange(a, a.nonce, await HL.signUser(walletProvider(), account, a));
       try { localStorage.setItem('hl-agent:' + account.toLowerCase(), w.privateKey); } catch { throw new Error('This browser blocks local storage, so the trading key can\'t be kept.'); }
       pp.agentOk = true;
     }
@@ -188,7 +193,7 @@ async function moveUsdc(toDex) {
   try {
     log(`Sign in your wallet to move ${amt} USDC ${toDex ? `to the ${dex} dex` : 'back to your main account'}…`);
     const a = { type: 'sendAsset', destination: account.toLowerCase(), sourceDex: from, destinationDex: to, token: HL_USDC, amount: String(amt), fromSubAccount: '', nonce: Date.now() };
-    await HL.exchange(a, a.nonce, await HL.signUser(window.ethereum, account, a));
+    await HL.exchange(a, a.nonce, await HL.signUser(walletProvider(), account, a));
     log(`Moved ${amt} USDC.`, 'ok');
   } catch (e) { log(e.shortMessage || e.message, 'bad'); }
   busy = false; await loadUser().catch(() => {}); renderPerps();
@@ -211,7 +216,11 @@ async function depositHL() {
   busy = false; renderPerps();
 }
 
-async function loadFills() { pp.fills = account ? (await HL.info({ type: 'userFills', user: account.toLowerCase() })).slice(0, 50) : []; }
+async function loadFills() {
+  const owner = account;
+  const fills = owner ? (await HL.info({ type: 'userFills', user: owner.toLowerCase() })).slice(0, 50) : [];
+  if (account === owner) pp.fills = fills;
+}
 
 // ---------- pool venue actions (GMX, gTrade on Arbitrum) ----------
 async function poolOrder() {
@@ -285,7 +294,7 @@ const localT = t => new Date(t * 1000);
 function ensureChart() {
   if (tv || !window.LightweightCharts) return;
   tv = LightweightCharts.createChart($('ppTv'), {
-    autoSize: true, layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#8c7b6d', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 },
+    autoSize: true, layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#acb3b0', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 },
     grid: { vertLines: { color: 'rgba(255,255,255,.035)' }, horzLines: { color: 'rgba(255,255,255,.035)' } },
     rightPriceScale: { borderColor: 'rgba(255,255,255,.08)' }, crosshair: { mode: 0 },
     timeScale: { borderColor: 'rgba(255,255,255,.08)', timeVisible: true, secondsVisible: false,
@@ -324,6 +333,7 @@ async function loadChart(r) {
 
 // ---------- render ----------
 function renderPerps(fromTick) {
+  $('poolPayout').hidden = !account || !isPool(selRow());
   if (document.body.dataset.view !== 'perps') { clearInterval(pp.timer); pp.timer = null; clearInterval(bookTimer); bookTimer = null; wsSync(); return; }
   if (!pp.timer) { pp.timer = setInterval(tick, 4000); tick(); }
   if (!bookTimer) { bookTimer = setInterval(pollBook, 1000); pollBook(); }
@@ -451,7 +461,7 @@ function renderTicket() {
   go.textContent = busy ? 'Waiting…' : !account ? 'Connect wallet' : noFunds ? 'Deposit USDC to start trading' : !ready() ? 'Enable trading (one-time setup)'
     : usd < 10 ? 'Minimum order is $10' : short ? (dex ? `Move USDC to ${dex} first (below)` : 'Not enough margin') : `${long ? 'Buy / Long' : 'Sell / Short'} ${r.n}`;
   if (short && dex && ready()) go.disabled = true;
-  go.onclick = !account ? connect : noFunds ? () => $('ppDepAmt').focus() : !ready() ? enableTrading : placeOrder;
+  go.onclick = !account ? connect : noFunds ? () => openFunding(Funding.hyper()) : !ready() ? enableTrading : placeOrder;
   $('ppFine').textContent = `Fees: Hyperliquid ${(rate * 100).toFixed(4)}%${useBuilder() || (pp.builderOk && !ready()) ? ` + Vess ${BUILDER_MAX}` : ''}${dex ? ` (the ${dex} dex sets its own fee scale)` : ''}. `
     + 'Your trading key can place orders but never withdraw.';
   $('ppDep').hidden = !account; $('ppDepGo').disabled = busy;
@@ -473,7 +483,7 @@ function renderPoolTicket(r) {
   $('ppType').hidden = true; $('ppPxF').hidden = true; $('ppReduceW').hidden = true; $('ppMove').hidden = true; $('ppDep').hidden = true; $('ppSlipF').hidden = false;
   document.querySelectorAll('#ppSlip button').forEach(b => b.classList.toggle('on', +b.dataset.s === pp.pslip));
   const bal = pp.pool.usdc, usd = +$('ppSz').value || 0, col = usd / pp.lev, maxUsd = (bal || 0) * pp.lev;
-  $('ppAvailL').textContent = 'Wallet on Arbitrum'; $('ppAvail').textContent = account ? (bal == null ? '…' : money(bal).replace('$', '') + ' USDC') : '—'; $('ppAddFunds').hidden = true;
+  $('ppAvailL').textContent = 'Wallet on Arbitrum'; $('ppAvail').textContent = account ? (bal == null ? '…' : money(bal).replace('$', '') + ' USDC') : '—'; $('ppAddFunds').hidden = false;
   const mine = pp.pool.pos.filter(x => x.v === r.v && x.n === r.n);
   $('ppCurPos').innerHTML = mine.length ? mine.map(x => `<span class="${x.long ? 'up' : 'dn'}">${x.long ? 'Long' : 'Short'} ${money(x.size)}</span>`).join(' · ') : `0 ${esc(r.n)}`;
   $('ppMaxSz').textContent = account && bal != null ? `max ${money(maxUsd)}` : '';
@@ -645,7 +655,12 @@ $('ppSz').oninput = $('ppPx').oninput = $('ppReduce').onchange = () => renderTic
 const maxNow = () => isPool(selRow()) ? (pp.pool.usdc || 0) : hlAvail();
 $('ppPctR').oninput = e => { $('ppSz').value = Math.floor(maxNow() * pp.lev * +e.target.value / 100); renderTicket(); };
 document.querySelectorAll('#ppPct button').forEach(b => b.onclick = () => { $('ppSz').value = Math.floor(maxNow() * pp.lev * +b.dataset.p / 100); renderTicket(); });
-$('ppAddFunds').onclick = () => { $('ppDep').hidden = false; $('ppDepAmt').focus(); };
+$('ppAddFunds').onclick = () => {
+  const r = selRow();
+  if (isHl(r)) openFunding(Funding.hyper(), $('ppDepAmt').value);
+  else if (isPool(r)) openFunding(Funding.wallet(VENUES[r.v].name + ' collateral', 42161, Funding.arb));
+};
+$('ppCross').onclick = () => openFunding(Funding.hyper(), $('ppDepAmt').value);
 $('ppDepGo').onclick = depositHL;
 $('ppMvTo').onclick = () => moveUsdc(true); $('ppMvBack').onclick = () => moveUsdc(false);
 document.querySelectorAll('.side-nav a').forEach(a => a.title = a.textContent.trim()); // tooltips for the icon rail

@@ -1,11 +1,31 @@
 # vess-terminal-backend
 
-Vess: borrow, lend, leverage, fixed rate, PT loops, perps (6 venues), options (5 venues) and swap/bridge across DeFi, from one page.
-Every transaction is built and signed in the user's own wallet; the server never holds keys or funds.
+Vess: borrow, lend, leverage, fixed rate, PT loops, perps (6 venues), options (Rysk and Derive) and swap/bridge across DeFi, from one page.
+Vess never holds wallet keys or funds. For Rysk covered calls and cash-secured puts, the browser connects directly to the [V12 taker API](https://github.com/rysk-finance/sdks/blob/main/docs/v12.md). The user approves collateral and signs the order in their wallet. Rysk submits the settlement transaction.
 
-- `server/`: TypeScript backend (Hono, Node 22+): market aggregation (rates, perps, options), Tenor / Derive / Aevo relays. See [server/README.md](server/README.md).
+- `server/`: TypeScript backend (Hono, Node 22+): market aggregation (rates, perps, options), Tenor and Derive relays. See [server/README.md](server/README.md).
 - `index.html` + `*.js`: the current single-page frontend, served by the backend in development (a separate Vite app will replace it).
 - [FEATURES.md](FEATURES.md): what the product does.
+
+## Portfolio
+
+Open **Portfolio** and choose **Wallet** to see token balances by network, or **All holdings** to include credit and exchange balances. Search by ticker, network or token address. The same breakdown appears at the top of Home when connected.
+
+The browser reads public RPCs, Routescan, Hyperliquid and the Vess relays for Derive and Tenor using the connected address. No wallet signature is needed. Vess uses public token prices and checks DeFiLlama by contract for missing prices. Tokens with no price remain visible but do not contribute to the total.
+
+The scan covers supported markets, native currencies and indexed or selected ERC-20s. Unknown tokens, locked Rysk positions and other unsupported protocols can be missing. Use **Refresh** to retry failed sources. See [coverage](FEATURES.md#home).
+
+## Cross-chain funding
+
+Use **Add funds** or **Fund from another network** in a market ticket. The wallet authorizes each funding request on the source network. Vess delegates routing to LI.FI and never stores a spending key. A token approval may require another confirmation. Only use the same destination address on networks where you control it, especially with smart wallets.
+
+Review the recipient, minimum received and fees before confirming. Keep the transaction hash. The tracker resumes for the same wallet in this browser. A pending or unverified transfer may still settle. Check the transaction before sending again. See [funding coverage](FEATURES.md#cross-chain-funding) and the [local transfer test](server/README.md#local-funding-test).
+
+## Exchange withdrawals
+
+Select **Withdraw USDC** in Hyperliquid or Derive and choose the destination network and token. Hyperliquid pays your connected wallet on Arbitrum and Derive pays it on Ethereum. For another token or network, return to the tracker after settlement and confirm a fresh route. Keep gas on the payout network for this step. If you decline the route or it becomes unavailable, the USDC remains in your wallet on the payout network.
+
+Reconnect the same wallet in the same browser to resume tracking. Stopping tracking cannot cancel a submitted withdrawal. If the result is uncertain, check the exchange history and your wallet before submitting another request.
 
 ## Run
 

@@ -2,9 +2,28 @@
 
 One page, no backend custody: every action is signed by the user's own wallet.
 
+## Browser wallets
+- **Connect wallet** lists extensions that share a provider with this page. Choose a wallet and, if it already shares accounts, choose an address. **Choose another account** opens the wallet's permission picker where supported.
+- Click the connected address to disconnect. Reconnecting opens the wallet list again. Refreshing starts disconnected.
+
+## Cross-chain funding
+- Choose the source EVM network, token and amount in the market ticket. Vess requests a LI.FI route and shows the recipient, expected and minimum output, estimated fees and timing before the wallet confirms.
+- Hyperliquid routes target the perps account. Derive routes send USDC to the registered Ethereum address for the selected options manager. Supported lending routes deliver the selected market’s receipt tokens.
+- Rysk, GMX, gTrade, Borrow, PT Loop, Leverage and Fixed Rate can receive collateral in the connected wallet on the target chain. Review the position separately after delivery. The wallet may need native gas on that network.
+- Track the current transfer after closing the panel or reloading in the same browser. Vess checks the routing status, verifies ERC-20 delivery for wallet and lending routes, and checks venue credit for Hyperliquid and Derive. Confirmation time and route availability vary.
+
+## Exchange withdrawals
+- Withdraw USDC from Hyperliquid to Arbitrum or from a Derive subaccount to Ethereum. Sign with the account owner’s wallet. Derive’s fee cap defaults to $1.50 and can be changed before review.
+- Choose a different EVM network or receive token when LI.FI offers a route. Vess checks the exchange payout, then requests a fresh quote for the amount received. Confirm the transfer in Vess and keep gas on the payout network.
+- Rysk, GMX and gTrade let you move available wallet tokens. This leaves open positions and locked collateral untouched.
+
 ## Home
 - **Money map**: type an amount (USDC / USDT / ETH) → see the best move, with live branches for Lend, Borrow, 2× Leverage and Perps; click any market to jump there prefilled.
-- **Portfolio** across 16 networks at once (no network switching): net worth, wallet balances, every loan, deposit and PT loop with health and APY, one-click Repay / Withdraw / Leverage / Manage.
+- **Portfolio** combines wallet tokens, exchange equity and supplied assets, less debt. View all balances together, filter by network or select **Exchanges only**. Unpriced tokens stay visible. Missing reads are flagged.
+- **Token breakdown** opens on the Wallet tab in Portfolio and at the top of Home after connecting. Search by symbol, network or contract. All holdings includes credit and exchange balances, with debts shown as negative amounts.
+- **Wallet** scans native balances and selected ERC-20 contracts on 16 networks, plus tokens discovered through Routescan. The list includes small balances and tokens outside Vess credit markets.
+- **Exchanges** includes Derive subaccounts, Hyperliquid spot balances, vaults and supported perps, plus estimated GMX and gTrade positions with supported collateral. Locked Rysk options and unsupported protocols are outside this estimate.
+- **Credit** includes Lend, Borrow, PT Loop, Leverage and Fixed Rates. Manage supported positions directly from Home.
 
 ## Borrow
 - Cheapest USDC/USDT borrow rate against ETH across **Aave, Morpho, Spark, Fluid** on every EVM chain, refreshed every minute.
@@ -36,14 +55,13 @@ One page, no backend custody: every action is signed by the user's own wallet.
 - **Recommended venue per asset**, for your side (long/short): the cheapest to hold among venues with deep liquidity. A venue strip shows every venue's funding for that asset; one click switches.
 - **Layout follows the venue**: order-book venues show a live book (Hyperliquid, Lighter, Aster, dYdX); pool venues (GMX, gTrade) show the pool: long/short skew, funding + borrow per side, room left, fees.
 - **Trade in-app on Hyperliquid, GMX and gTrade** (Lighter, Aster, dYdX: live data + "Trade on …" link). Positions and open orders from all three in one table, with Close.
-- Hyperliquid: candles, live book and trades, market/limit, reduce-only, trade history; one-time setup (trading key that can't withdraw); Vess **builder code** (0.01%) once the builder wallet holds ≥100 USDC; USDC deposit from Arbitrum; HIP-3 margin moves between dexes with one free signature.
+- Hyperliquid: candles, live book and trades, market/limit, reduce-only, trade history; one-time setup (trading key that can't withdraw); Vess **builder code** (0.01%) once the builder wallet holds ≥100 USDC; direct Arbitrum and cross-chain funding; HIP-3 margin moves between dexes with one free signature.
 - GMX / gTrade on Arbitrum: one confirmation (approve + order), keeper fills at the oracle price within your slippage. No Vess fee on these yet.
 
-## Options (5 venues)
-- **One option chain across Derive, Aevo, Paradex, Hypercall and CallPut** (~30k contracts, 25+ underlyings incl. stocks, gold, oil, indices): pick underlying, expiry and venue; calls | strike | puts with the best bid/ask across venues, IV and delta; at-the-money centred.
-- Click any price → Vess reads the **live book for that exact contract on every venue** and picks the best one for your side (lowest ask to buy, highest bid to sell). Limit price, size, IOC, premium, breakeven, max loss, delta.
-- **Trade in-app on Derive, Aevo, Paradex and Hypercall**: one-time setup per venue signed by your wallet (a trading key that can't withdraw; Paradex re-signs each visit), then orders without wallet pop-ups. Deposits from the page (Derive / Aevo: USDC on Ethereum; Hypercall: USDC on HyperEVM; Paradex via its bridge).
-- "My options" across all set-up venues, with Close. CallPut prices shown (indicative pool quotes, trade on its app); Rysk, Dream, Enhanced linked.
+## Options
+
+- **Covered Calls and Cash-Secured Puts on Rysk**. Choose a network, asset, settlement currency, expiry, strike and size. Preview live premiums and fees without connecting or funding a wallet. To trade, connect your wallet, approve collateral if needed, sign the quote and track settlement in Vess.
+- **Traditional Ladder on Derive**. View calls and puts by strike and expiry, inspect a live quote, and submit limit orders with optional IOC. Includes wallet-authorized trading sessions, USDC deposits from supported EVM networks, position tracking and closing.
 
 ## Swap & Bridge
 - Any token → any token across **59 EVM chains**, best route over DEXs and bridges (LI.FI); one confirmation, bridge tracked until it arrives.
@@ -55,4 +73,4 @@ One page, no backend custody: every action is signed by the user's own wallet.
 
 ## Not yet
 - PT looping on Aave (it lists PT collateral via eModes, but its only live PT — on Plasma — has matured) and Euler.
-- Yields section, Perps withdrawals / TP-SL, in-app trading on Lighter / Aster / dYdX, CallPut / Rysk options, GMX & gTrade referral fees, swap fee (ready once registered with LI.FI), audit.
+- Yields section, Perps TP-SL, in-app trading on Lighter / Aster / dYdX, GMX & gTrade referral fees, swap fee (ready once registered with LI.FI), audit.

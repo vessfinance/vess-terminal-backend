@@ -14,7 +14,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY server/package.json ./
 # legacy frontend; drop these two lines (and STATIC_DIR) once the Vite app is hosted separately
-COPY index.html lev.js lend.js home.js hl.js perps.js swap.js pt.js fixed.js venues.js ./public/
+COPY index.html vess-logo.jpg coin-*.png lev.js lend.js wallet.js home.js portfolio.js hl.js perps.js swap.js pt.js fixed.js venues.js options.js optvenues.js rysk.js funding.js withdraw.js ./public/
 COPY designs ./public/designs
 RUN mkdir -p /app/.cache && chown node /app/.cache
 USER node

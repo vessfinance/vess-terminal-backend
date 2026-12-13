@@ -1,7 +1,7 @@
 # Vess server
 
 TypeScript backend for Vess (Hono on Node 22+). It aggregates market data from public APIs and relays Tenor.
-It never holds keys or funds: every transaction is built and signed in the user's browser.
+The server never holds wallet keys or funds. The Rysk endpoint supplies market data and sizing limits. The browser requests and signs quotes directly with Rysk.
 
 ## Run
 
@@ -21,12 +21,13 @@ Docker (from the repo root): `docker build -f server/Dockerfile -t vess-server .
 
 | Route | What | Cache |
 |---|---|---|
+| `GET /api/portfolio/tokens` | Public LI.FI token metadata for portfolio scans. Includes native currencies and verified tokens, with a smaller selection on large networks. | 5 min |
 | `GET /api/rates` | Borrow (`rates`), lend, PT-loop (`pt`) and fixed-rate (`fixed`) markets from Aave, Morpho, Spark, Fluid, Pendle, Tenor | 60 s |
 | `GET /api/perps` | Every perp market on Hyperliquid (incl. HIP-3), GMX, gTrade, Lighter, Aster, dYdX | 15 s |
 | `GET/POST /api/tenor?path=/v1/...` | Allow-listed relay to Tenor (quotes, prepares, positions). Prepares 10/min, quotes 60/min per IP | catalog 20 s |
-| `GET /api/options` | Underlyings with venues and expiries; `?u=ETH` → that underlying's chain on Derive, Aevo, Paradex, Hypercall, CallPut | 30 s (Derive 90 s) |
+| `GET /api/options` | Derive assets and expiries. `?u=ETH` returns the ETH ladder. Expiries appear progressively during startup. | 90 s |
+| `GET /api/options/rysk` | Covered call and cash-secured put markets from the Rysk V12 inventory. Both options endpoints can return pending data during startup. | 30 s |
 | `POST /api/derive/<public\|private>/<method>` | Allow-listed relay to Derive's JSON-RPC (its API refuses browser origins). User's signed `X-Derive*` headers pass through | none |
-| `GET/POST/DELETE /api/aevo/<path>` | Allow-listed relay to Aevo (refuses browser origins). User's own `AEVO-KEY/SECRET` pass through, never stored | none |
 | `GET /health` | Liveness + cache ages / last errors | none |
 
 Response types are in [`src/types.ts`](src/types.ts); import them in the frontend instead of redefining.
@@ -62,6 +63,22 @@ src/
   routes/             markets (rates, perps), tenor relay
   services/rates/     aave, morpho, spark, fluid, pendle, tenor (fixed)
   services/perps/     hyperliquid, gmx, gtrade, books (lighter, aster, dydx)
-  services/options/   derive, aevo, paradex, hypercall, callput chains (per-venue caches)
+  services/options/   Derive ladder and Rysk Earn inventory
 test/                 vitest: units, lib, api (offline) + live (LIVE=1)
 ```
+
+## Local funding test
+
+Run from the repository root with Node 22+, npm and Foundry's `anvil` on your PATH. This optional test uses isolated tools outside the application dependencies.
+
+```bash
+tools_dir=$(mktemp -d)
+npm install --prefix "$tools_dir" --ignore-scripts --no-audit --no-fund ethers@6.13.4 solc@0.8.30
+NODE_PATH="$tools_dir/node_modules" node server/test/funding-anvil.mjs
+```
+
+The test launches three isolated Anvil nodes for Ethereum, Arbitrum and Base. It exercises the browser's deposit and withdrawal actions with temporary wallets, test tokens and a local router. Checks cover signing, source debits, allowance consumption, settlement, destination receipts and final balances. Exchange responses, quotes and bridge liquidity are simulated. No mainnet keys or funds are needed.
+
+The Derive relay accepts withdrawal requests only for USDC with matching signer, recipient and wallet header. The browser verifies the signed action against the withdrawal preview and Derive authenticates the request. The offline tests also cover rejected requests, wallet changes, duplicate submissions, partial transfers, refunds and venue credit matching.
+
+The production browser uses [LI.FI status](https://docs.li.fi/api-reference/check-the-status-of-a-cross-chain-transfer), [Hyperliquid ledger updates](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals) and [Derive deposit history](https://docs.derive.xyz/api-reference/history/privateget_deposit_history). Only the Derive API calls use the Vess relay.

@@ -31,6 +31,7 @@ function renderLend() {
     </dl>
     ${best.protocol === 'Morpho' ? `<p class="note">A curated Morpho vault: the curator picks which loans it funds. Higher yields usually mean riskier loans.</p>` : ''}
     <button class="cta" data-d="0" ${busy || !(amt > 0) ? 'disabled' : ''}>${busy ? 'Waiting for your wallet…' : !(amt > 0) ? 'Enter an amount' : `Deposit ${esc(amt.toLocaleString())} ${esc(best.asset.symbol)} on ${esc(best.protocol)}`}</button>
+    <button type="button" class="link fund-link" data-lfund="0">Deposit from another network</button>
     <p class="fine">One confirmation in wallets that batch, two otherwise (approve, deposit). Withdraw any time the market has liquidity.</p>`
     : `<p class="empty">${all.length ? `No market takes ${esc(amt.toLocaleString())} ${esc(sym)}${lendChain ? ' on this network' : ''}. Try a smaller amount${lendChain ? ' or all networks' : ''}.` : 'Checking every market for the best rate…'}</p>`;
 
@@ -42,8 +43,9 @@ function renderLend() {
       <td class="r num hide-sm hide-md">${amt > 0 ? money(amt * r.apy) : '—'}</td>
       <td class="r num hide-sm">${fmtUsd(r.tvlUsd)}</td>
       <td class="r num hide-sm hide-md">${fmtUsd(r.liquidityUsd)}</td>
-      <td class="r"><button class="btn btn-sm" data-d="${i}">Deposit</button></td></tr>`).join('')
+      <td class="r"><button class="btn btn-sm" data-d="${i}">Deposit</button> <button type="button" class="link" data-lfund="${i}">Fund</button></td></tr>`).join('')
     : `<tr><td colspan="7" class="empty">No market takes this amount. Try a smaller amount or another network.</td></tr>`;
+  document.querySelectorAll('[data-lfund]').forEach(b => b.onclick = () => openFunding(Funding.lend(list[+b.dataset.lfund]), $('lendAmt').value));
   document.querySelectorAll('button[data-d]').forEach(b => { if (busy) b.disabled = true; b.onclick = () => deposit(list[+b.dataset.d]); });
 
   // network picker: each network's best rate for this stablecoin and amount, best first
@@ -74,6 +76,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && lendDD.cla
 $('refreshDep').onclick = () => loadDeposits();
 
 async function deposit(r) {
+  if (!account) return connect();
   const amtStr = $('lendAmt').value, sym = r.asset.symbol;
   if (!(+amtStr > 0)) return log('Enter an amount to deposit.', 'bad');
   busy = true; renderLend();
@@ -102,22 +105,26 @@ async function scanDeposits(p, chainId, me) {
     if (r.tx.kind === 'aave') {
       const a = (await new ethers.Contract(r.tx.pool, POOL, p).getReserveData(r.asset.address)).aToken;
       const assets = await new ethers.Contract(a, ERC20, p).balanceOf(me);
-      if (assets > 0n) found.push({ r, assets });
+      if (assets > 0n) found.push({ r, assets, receipt: a });
     } else {
       const v = new ethers.Contract(r.tx.vault, VAULT, p), shares = await v.balanceOf(me);
       const assets = shares > 0n ? await v.convertToAssets(shares) : 0n;
-      if (assets >= 10n ** BigInt(Math.max(0, r.asset.decimals - 2))) found.push({ r, shares, assets }); // skip dust under 0.01
+      if (assets > 0n) found.push({ r, shares, assets, receipt: r.tx.vault });
     }
   }));
   return found.sort((a, b) => b.r.apy - a.r.apy);
 }
 
 async function loadDeposits() {
+  const revision = walletRevision, owner = account;
   if (!account) { deposits = []; return renderDeposits(); }
   try {
-    const p = new ethers.BrowserProvider(window.ethereum), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    const p = new ethers.BrowserProvider(walletProvider()), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    if (revision !== walletRevision) return;
     $('depChain').textContent = `on ${chainLabel(chainId)}`;
-    deposits = await scanDeposits(p, chainId, account);
+    const found = await scanDeposits(p, chainId, owner);
+    if (revision !== walletRevision) return;
+    deposits = found;
   } catch (e) { log('Could not load deposits: ' + (e.shortMessage || e.message), 'bad'); }
   renderDeposits();
 }

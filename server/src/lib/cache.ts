@@ -9,7 +9,13 @@ import { config } from '../config.js';
 import { errMsg, log } from './log.js';
 
 export interface CacheStatus { name: string; ageMs: number | null; refreshing: boolean; lastError: string | null }
-export interface Swr<T> { get(): Promise<{ value: T; ageMs: number; stale: boolean }>; status(): CacheStatus; warm(): void }
+interface Cached<T> { value: T; ageMs: number; stale: boolean }
+export interface Swr<T> {
+  get(): Promise<Cached<T>>;
+  read(): Cached<T> | undefined;
+  status(): CacheStatus;
+  warm(): void;
+}
 
 const registry: Swr<unknown>[] = [];
 export const cacheStatuses = () => registry.map(c => c.status());
@@ -30,27 +36,36 @@ export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxS
   const snap = config.NODE_ENV === 'test' ? null : readSnapshot<T>(name);
   let value: T | undefined = snap?.value, at = snap?.at ?? 0, fromDisk = !!snap, inflight: Promise<T> | null = null, lastError: string | null = null, savedAt = 0;
 
-  const refresh = (): Promise<T> => inflight ??= (async () => {
+  let retryAt = 0;
+  const refresh = (): Promise<T> => inflight ??= Promise.resolve().then(async () => {
     const t0 = Date.now();
     try {
       const v = await load();
-      value = v; at = Date.now(); lastError = null; fromDisk = false;
+      value = v; at = Date.now(); lastError = null; fromDisk = false; retryAt = 0;
       log.debug('cache refreshed', { cache: name, ms: at - t0 });
-      if (at - savedAt > 60_000) { savedAt = at; setImmediate(() => writeSnapshot(name, at, v)); } // at most once a minute, off the request path
+      if (at - savedAt > 60_000) {
+        const timestamp = savedAt = at;
+        setImmediate(() => writeSnapshot(name, timestamp, v));
+      }
       return v;
     } catch (e) {
+      retryAt = Date.now() + Math.min(ttlMs, 30_000);
       lastError = errMsg(e); log.warn('cache refresh failed', { cache: name, error: lastError });
       throw e;
     } finally { inflight = null; }
-  })();
+  });
 
   const c: Swr<T> = {
-    async get() {
+    // Optional feeds can join a later response. Don't block on a miss or retry on every poll.
+    read() {
       const age = Date.now() - at;
       if (value !== undefined && age < ttlMs) return { value, ageMs: age, stale: false };
-      // ponytail: background refresh outlives the response on a Node server; on serverless use the platform's waitUntil
-      // a snapshot loaded at boot is served whatever its age (<24 h) until the first live refresh replaces it
-      if (value !== undefined && (age < maxStaleMs || fromDisk)) { refresh().catch(() => {}); return { value, ageMs: age, stale: true }; }
+      if (!inflight && Date.now() >= retryAt) c.warm();
+      if (value !== undefined && (age < maxStaleMs || fromDisk)) return { value, ageMs: age, stale: true };
+    },
+    async get() {
+      const cached = c.read();
+      if (cached) return cached;
       const v = await refresh();
       return { value: v, ageMs: 0, stale: false };
     },

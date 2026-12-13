@@ -55,10 +55,13 @@ async function scanPT(p, chainId, me) {
   return { pos, wallet };
 }
 async function loadPT() {
+  const revision = walletRevision, owner = account;
   if (!account) { ptS.positions = []; ptS.wallet = []; return renderPT(); }
   try {
-    const p = new ethers.BrowserProvider(window.ethereum), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
-    const { pos, wallet } = await scanPT(p, chainId, account); ptS.positions = pos; ptS.wallet = wallet;
+    const p = new ethers.BrowserProvider(walletProvider()), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    const { pos, wallet } = await scanPT(p, chainId, owner);
+    if (revision !== walletRevision) return;
+    ptS.positions = pos; ptS.wallet = wallet;
   } catch (e) { log('Could not load PT positions: ' + (e.shortMessage || e.message), 'bad'); }
   renderPT();
 }
@@ -76,7 +79,11 @@ async function renderPT() {
   $('ptStatFix').textContent = live.length ? pct(Math.max(...live.map(x => x.fixedApy))) : '—';
   $('ptStatNet').textContent = live.length ? pct(Math.max(...live.filter(x => ptDays(x) >= 7).map(x => ptNetAt(x, Math.min(3, maxLeverage(x.ltv)))))) : '—';
   renderPTTable(live, r); renderPTWallet();
-  if (!r) { $('ptOv').innerHTML = '<p class="empty" style="padding:24px">No PT loop markets right now.</p>'; return; }
+  if (!r) {
+    const message = data.pending?.includes('pt') ? 'Loading Pendle markets…' : 'No PT loop markets right now.';
+    $('ptOv').innerHTML = `<p class="empty" style="padding:24px">${message}</p>`;
+    return;
+  }
   ptS.key = ptKey(r);
   const e = ptPos(r), has = !!e, cur = ptState(r, e), cs = ptStats(r, cur), maxL = maxLeverage(r.ltv);
   const mode = !has ? 'open' : r.expired && ptS.tab === 'adjust' ? 'close' : ptS.tab;
@@ -129,6 +136,7 @@ async function renderPT() {
   $('ptTabs').hidden = !has; document.querySelectorAll('#ptTabs button').forEach(b => { b.classList.toggle('on', b.dataset.t === mode); b.hidden = b.dataset.t === 'adjust' && r.expired; });
   $('ptTitle').textContent = !has ? 'Open PT loop' : r.expired ? 'Redeem & close' : 'Manage';
   $('ptMkt').innerHTML = `<span><b>${esc(r.market)}</b><small>${esc(r.chain)} · borrow ${esc(r.asset.symbol)} · ${ptDate(r)}</small></span><span class="num">fixed ${r.expired ? '—' : pct(r.fixedApy)}<br>borrow ${pct(r.apy)}</span>`;
+  $('ptFund').hidden = mode !== 'open';
   $('ptDepF').hidden = mode !== 'open'; $('ptLF').hidden = mode === 'close'; $('ptKeepF').hidden = mode !== 'close'; $('ptRollF').hidden = mode !== 'roll';
   $('ptDepUnit').textContent = r.asset.symbol;
   $('ptDepHint').textContent = dep ? `Buys ≈ ${fmtAmt(est('buy', dep))} ${r.collateral.symbol} before any borrowing.` : `How much ${r.asset.symbol} to put in.`;
@@ -188,7 +196,7 @@ function renderPTTable(live, sel) {
       <td class="r num hide-sm hide-md">${pct(m.ltv)}</td><td class="r num hide-sm">${lx(maxLeverage(m.ltv))}</td>
       <td class="r num ${net >= 0 ? 'pos' : 'neg'}"><b>${(net >= 0 ? '+' : '') + pct(net)}</b></td><td class="r num hide-sm hide-md">${fmtUsd(m.liquidityUsd)}</td>
       <td class="r"><button class="btn btn-sm" data-ptm="${ptKey(m)}">${sel && ptKey(m) === ptKey(sel) ? 'Selected' : 'Select'}</button></td></tr>`; }).join('')
-    || '<tr><td colspan="9" class="empty">No live PT loop markets right now.</td></tr>';
+    || `<tr><td colspan="9" class="empty">${data.pending?.includes('pt') ? 'Loading Pendle quotes…' : 'No live PT loop markets right now.'}</td></tr>`;
   document.querySelectorAll('button[data-ptm]').forEach(b => b.onclick = () => { ptS.key = b.dataset.ptm; ptS.tab = 'adjust'; ptS.costKey = ''; renderPT(); $('ptGrid').scrollIntoView({ behavior: 'smooth' }); });
 }
 function renderPTWallet() {

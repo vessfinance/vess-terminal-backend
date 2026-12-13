@@ -13,48 +13,84 @@ const RPCS = {
   59144: ['https://rpc.linea.build', 'https://linea.drpc.org'],
 };
 const batchFor = url => url.includes('drpc.org') ? 3 : 10;
-let home = { for: null, loading: false, at: null, chains: {}, tab: 'all' }; // chains[id] = { loans, deposits, tokens } | { err }
 const isStable = sym => /^USD/.test(sym);
 const usdOf = (sym, amt) => isStable(sym) ? amt : /ETH$/.test(sym) ? amt * (data.ethUsd || 0) : 0;
-function homeDirty() { home.for = null; } // positions changed (a borrow, repay, deposit…): rescan on next render
+const emptyHome = owner => ({ owner, chains: {}, index: [], exchanges: [], fixed: [], issues: new Set(), tab: 'all', ids: [], loading: false });
+let home = emptyHome(null);
+function homeDirty() { home.dirty = true; }
+const portfolioMoney = n => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-// Wallet balances: native ETH where it's the gas token, plus every stablecoin / WETH a listed market uses on that chain.
-async function scanTokens(p, chainId, me) {
-  const toks = new Map();
-  for (const r of [...data.rates, ...(data.lend || [])].filter(r => r.chainId === chainId))
-    for (const t of r.collateral ? [r.asset, r.collateral] : [r.asset]) if (!same(t.address, NATIVE)) toks.set(t.address.toLowerCase(), t); // 0xEeee… = native ETH, read below
-  // one odd token (paused, upgraded, not on this fork) reads as 0 instead of failing the whole chain
-  const out = await Promise.all([...toks.values()].map(async t => ({ ...t, amt: +ethers.formatUnits(await new ethers.Contract(t.address, ERC20, p).balanceOf(me).catch(() => 0n), t.decimals) })));
-  if (ETH_GAS.has(chainId)) out.push({ symbol: 'ETH', amt: +ethers.formatEther(await p.getBalance(me)) });
-  return out.filter(t => t.amt > 1e-6).map(t => ({ ...t, chainId, usd: usdOf(t.symbol, t.amt) }));
-}
-
-async function scanChain(id) {
-  // fork mode: "Ethereum" is the local anvil fork, which the wallet is already on (connect() switches to it)
+async function scanChain(id, owner, catalog) {
   const urls = FORK ? ['wallet'] : RPCS[id] || [];
-  let err = 'no public RPC';
+  const c = { loans: [], deposits: [], tokens: [], pt: [] };
+  const sources = {
+    loans: p => scanLoans(p, id, owner),
+    deposits: p => scanDeposits(p, id, owner),
+    pt: async p => (await scanPT(p, id, owner)).pos,
+    tokens: p => Portfolio.wallet(p, id, owner, catalog[id] || []),
+  };
+  // Retry only failed sources. A failed market call must not erase this chain's wallet.
   for (const url of urls) {
+    const p = url === 'wallet' ? new ethers.BrowserProvider(walletProvider())
+      : new ethers.JsonRpcProvider(url, id, { staticNetwork: true, batchMaxCount: batchFor(url) });
     try {
-      const p = url === 'wallet' ? new ethers.BrowserProvider(window.ethereum) : new ethers.JsonRpcProvider(url, id, { staticNetwork: true, batchMaxCount: batchFor(url) });
-      // 15 s cap per endpoint: a struggling RPC moves on to the fallback instead of holding the page
-      const [loans, deps, tokens, pt] = await Promise.race([Promise.all([scanLoans(p, id, account), scanDeposits(p, id, account), scanTokens(p, id, account), scanPT(p, id, account)]),
-        new Promise((_, no) => setTimeout(() => no(new Error('timed out')), 15000))]);
-      p.destroy?.();
-      return { loans, deposits: deps, tokens, pt: pt.pos };
-    } catch (e) { err = e.shortMessage || e.message; }
+      await Promise.all(Object.entries(sources).map(async ([key, read]) => {
+        try {
+          const result = await Portfolio.timeout(read(p), 11000);
+          c[key] = key === 'tokens' ? result.list : result;
+          if (!result.partial) delete sources[key];
+        } catch { /* retry on the next endpoint */ }
+      }));
+    } finally { p.destroy?.(); }
+    if (!Object.keys(sources).length) break;
   }
-  return { err };
+  c.missing = Object.keys(sources);
+  return c;
 }
 
 async function loadHome() {
-  if (!account || home.loading) return;
-  home.loading = true; home.for = account; renderHome();
-  const ids = [...new Set([...data.rates, ...(data.lend || []), ...(data.pt || [])].map(r => r.chainId))];
-  home.chains = {};
-  await Promise.all(ids.map(async id => { const c = await scanChain(id); if (home.for === account) { home.chains[id] = c; renderHome(); } }));
-  home.fixed = await fxFetchPositions(account).catch(() => []); // fixed-rate lends/borrows (Tenor's index)
-  home.at = new Date(); home.loading = false;
-  renderHome();
+  const owner = account;
+  if (!owner) return;
+  const run = emptyHome(owner);
+  run.tab = home.tab;
+  run.scope = home.scope;
+  run.loading = true;
+  run.ids = FORK ? [1] : Object.keys(RPCS).map(Number);
+  home = run;
+  // Ignore late responses from previous refreshes and wallets.
+  const paint = () => {
+    if (run !== home || account !== owner || run.frame) return;
+    run.frame = requestAnimationFrame(() => { run.frame = null; if (run === home && account === owner) renderHome(); });
+  };
+  const warn = name => run.issues.add(name);
+  const add = row => { run.exchanges.push(row); paint(); };
+  const tasks = [];
+  if (!FORK) {
+    const markets = marketJson('/api/perps');
+    tasks.push(Portfolio.earlyBalances(owner, t => {
+      if (!run.index.some(v => v.chainId === t.chainId && same(v.address, t.address))) run.index.push(t);
+      paint();
+    }).catch(() => {}), Portfolio.derive(owner, add, warn).catch(() => warn('Derive')),
+      Portfolio.hyper(owner, add, warn, markets).catch(() => warn('Hyperliquid')),
+      Portfolio.pools(owner, add, warn, markets).catch(() => warn('GMX and gTrade')),
+      Portfolio.discover(owner, t => { run.index.push(t); paint(); }, warn).catch(() => warn('Token index')),
+      Portfolio.timeout(fxFetchPositions(owner, name => warn('Fixed rates on ' + name)))
+        .then(rows => { run.fixed = rows; paint(); }).catch(() => warn('Fixed rates')));
+  }
+  const catalog = FORK ? {} : await marketJson('/api/portfolio/tokens').catch(() => { warn('Token prices and discovery'); return {}; });
+  if (run !== home || account !== owner) return;
+  for (const id of run.ids) tasks.push(scanChain(id, owner, catalog).then(c => {
+    run.chains[id] = c;
+    if (c.missing.length) warn(chainLabel(id) + ' (' + c.missing.join(', ') + ')');
+    paint();
+  }).catch(() => warn(chainLabel(id))));
+  await Promise.all(tasks);
+  if (!FORK && run === home && owner === account) {
+    await Portfolio.priceMissing([...run.index, ...Object.values(run.chains).flatMap(c => c.tokens)]);
+  }
+  run.loading = false;
+  run.at = new Date();
+  paint();
 }
 
 function homeItems() {
@@ -71,51 +107,116 @@ function homeItems() {
       const r = e.r, s0 = ptState(r, e), st = ptStats(r, s0);
       items.push({ kind: 'pt', e, r, col: s0.col, debt: s0.debt, st, supplied: s0.col * r.oraclePx, type: ['PT loop', 'lev'] });
     }
-    for (const p of (home.fixed || []).filter(p => String(p.chain_id) === id)) { // fixed-rate positions: values in the loan token
-      const t = fxTok(p.token), now = fxAmtOf(p.balance?.current_value, t), lend = p.side === 'lend';
-      const colLoan = (p.collateral || []).reduce((a, c) => a + fxAmtOf(c.value_in_loan, t), 0);
-      items.push({ kind: 'fixed', p, t, lend, now, supplied: usdOf(t.symbol, lend ? now : colLoan), debt: lend ? 0 : usdOf(t.symbol, now), type: [lend ? 'Fixed lend' : 'Fixed borrow', lend ? 'dep' : 'loan'] });
-    }
     for (const d of c.deposits) items.push({ kind: 'deposit', e: d, r: d.r, supplied: +ethers.formatUnits(d.assets, d.r.asset.decimals), debt: 0, type: ['Deposit', 'dep'] });
+  }
+  for (const p of home.fixed.filter(p => !want || String(p.chain_id) === want)) { // fixed-rate positions: values in the loan token
+    const t = fxTok(p.token, p.chain_id), now = fxAmtOf(p.balance?.current_value, t), lend = p.side === 'lend';
+    const collateral = (p.collateral || []).map(c => {
+      const token = fxTok(c.token, p.chain_id);
+      return { ...token, amt: fxAmtOf(c.amount, token), usd: usdOf(t.symbol, fxAmtOf(c.value_in_loan, t)) };
+    });
+    const supplied = lend ? usdOf(t.symbol, now) : collateral.reduce((a, c) => a + c.usd, 0);
+    items.push({ kind: 'fixed', p, t, lend, now, collateral, supplied, debt: lend ? 0 : usdOf(t.symbol, now), type: [lend ? 'Fixed lend' : 'Fixed borrow', lend ? 'dep' : 'loan'] });
   }
   return items;
 }
 
+function renderBreakdown(rows) {
+  const exchangesOnly = $('hChain').value === 'exchanges';
+  const scope = exchangesOnly ? 'all' : home.scope || 'wallet';
+  $('hBalanceTabs').hidden = exchangesOnly;
+  for (const button of $('hBalanceTabs').querySelectorAll('button')) {
+    const active = button.dataset.scope === scope;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  const query = $('hSearch').value.trim().toLowerCase();
+  const shown = rows.filter(t => (scope === 'all' || t.kind === 'w') &&
+    (!query || [t.symbol, t.source, t.address].some(s => s?.toLowerCase().includes(query))));
+  const subtotal = shown.reduce((sum, t) => sum + (t.usd ?? 0), 0);
+  $('hTokTotal').textContent = !shown.length ? '' : shown.length + (shown.length === 1 ? ' balance' : ' balances') + ' · ' + portfolioMoney(subtotal);
+  const empty = $('hBalanceState');
+  empty.hidden = !!shown.length;
+  empty.textContent = !account ? 'Connect a wallet to view your tokens.' :
+    home.loading ? 'Checking token balances…' : query ? 'No matches. Try another symbol or network.' :
+    scope === 'wallet' && rows.length ? 'No wallet tokens found. Select All holdings to see your other balances.' :
+    home.issues.size ? 'No balances returned. Some sources were unavailable. Refresh to retry.' : 'No balances found for this selection.';
+  const labels = { w: '', x: '', s: 'Supplied · ', d: 'Borrowed · ' };
+  $('hBalances').innerHTML = shown.map(t => {
+    const amount = t.amt == null ? '—' : Math.abs(t.amt) >= 1e12 || (t.amt && Math.abs(t.amt) < 1e-8)
+      ? t.amt.toExponential(4) : t.amt.toLocaleString('en-US', { maximumSignificantDigits: 10 });
+    const value = t.usd == null ? 'Unpriced' : t.usd && Math.abs(t.usd) < 0.01
+      ? (t.usd < 0 ? '−' : '') + '&lt;$0.01' : portfolioMoney(t.usd);
+    const icon = Portfolio.icon(t);
+    const badge = icon ? `<img src="${icon}" width="34" height="34" alt="">` : esc(t.symbol.slice(0, 2).toUpperCase());
+    const contract = t.address && t.address !== ethers.ZeroAddress && !icon && t.usd == null
+      ? ' · ' + t.address.slice(0, 6) + '…' + t.address.slice(-4) : '';
+    return `<li class="pf-line ${t.kind}">
+      <span class="pf-asset" title="${esc(t.address || t.symbol)}"><span class="coin" aria-hidden="true">${badge}</span><bdi>${esc(t.symbol)}</bdi><small>${esc(labels[t.kind] + t.source + contract)}</small></span>
+      <span class="num pf-qty">${amount}</span><span class="num pf-value${t.usd < 0 ? ' neg' : ''}">${value}</span>
+    </li>`;
+  }).join('');
+}
+
 function renderHome() {
-  if (document.body.dataset.view !== 'home') return;
-  if (!account && home.at) home = { ...home, for: null, at: null, chains: {} }; // disconnected: forget the last wallet
-  if (account && home.for !== account && !home.loading && data.rates.length) loadHome();
-  const items = homeItems(), want = $('hChain').value;
-  const toks = Object.values(home.chains).flatMap(c => c.tokens || []).filter(t => !want || String(t.chainId) === want).sort((a, b) => b.usd - a.usd);
-  // Aave loans on one pool share their collateral: count it once
-  const seen = new Set(), supplied = items.reduce((a, x) => x.colKey && seen.has(x.colKey) ? a : (x.colKey && seen.add(x.colKey), a + x.supplied), 0);
-  const borrowed = items.reduce((a, x) => a + x.debt, 0), wallet = toks.reduce((a, t) => a + t.usd, 0), net = wallet + supplied - borrowed;
-
-  $('hWallet').className = 'chip' + (account ? ' on' : '');
-  $('hWallet').innerHTML = `<i></i>${account ? esc(account.slice(0, 6) + '…' + account.slice(-4)) : 'No wallet'}`;
-  const scanned = Object.keys(home.chains), failed = scanned.filter(id => home.chains[id].err);
-  const total = new Set([...data.rates, ...(data.lend || [])].map(r => r.chainId)).size;
-  $('hState').textContent = home.loading ? `Reading networks… ${Object.keys(home.chains).length}/${total}` : home.at ? `Updated ${home.at.toLocaleTimeString()}` : '';
-  $('hNets').textContent = scanned.length ? `${scanned.length - failed.length} networks` : '';
-  $('hNote').hidden = !failed.length;
-  $('hNote').textContent = failed.length ? `Couldn't read ${failed.map(id => chainLabel(+id)).join(', ')} right now. Refresh to retry.` : '';
-  // chain filter: networks where something was found first
-  const sel = $('hChain'), cur = sel.value, worth = id => { const c = home.chains[id]; return c && !c.err ? c.loans.length + c.deposits.length + (c.tokens || []).length : 0; };
-  sel.innerHTML = '<option value="">All chains</option>' + scanned.filter(id => !home.chains[id].err).sort((a, b) => worth(b) - worth(a) || chainLabel(+a).localeCompare(chainLabel(+b)))
-    .map(id => `<option value="${id}">${esc(chainLabel(+id))}${worth(id) ? '' : ' · empty'}</option>`).join('');
+  if (home.owner !== account) {
+    home = emptyHome(account);
+    $('hChain').value = '';
+    $('hSearch').value = '';
+  }
+  const view = document.body.dataset.view;
+  if (view !== 'home' && view !== 'portfolio') return;
+  const panel = $('homeView'), map = $('map').parentElement;
+  if (account && panel.previousElementSibling === map) map.before(panel);
+  if (!account && panel.nextElementSibling === map) map.after(panel);
+  if (account && !home.loading && (!home.at || home.dirty || Date.now() - home.at > 60000)) loadHome();
+  const all = Portfolio.merge(home.index, home.chains);
+  const sel = $('hChain'), cur = sel.value;
+  const nets = new Set([...home.ids.map(String), ...all.map(t => String(t.chainId)), ...home.fixed.map(p => String(p.chain_id))]);
+  const active = new Set(all.map(t => String(t.chainId)));
+  for (const [id, c] of Object.entries(home.chains)) if (c.loans.length || c.deposits.length || c.pt.length) active.add(id);
+  for (const p of home.fixed) active.add(String(p.chain_id));
+  sel.innerHTML = '<option value="">All networks &amp; exchanges</option>' + [...nets]
+    .sort((a, b) => Number(active.has(b)) - Number(active.has(a)) || chainLabel(+a).localeCompare(chainLabel(+b)))
+    .map(id => '<option value="' + Number(id) + '">' + esc(chainLabel(+id)) + '</option>').join('')
+    + (account && !FORK ? '<option value="exchanges">Exchanges only</option>' : '');
   sel.value = cur;
+  const want = sel.value, items = homeItems();
+  const toks = all.filter(t => !want || String(t.chainId) === want);
+  const venues = (!want || want === 'exchanges') ? home.exchanges.slice().sort((a, b) => (b.usd || 0) - (a.usd || 0)) : [];
+  const balances = Portfolio.breakdown(toks, venues, items);
+  renderBreakdown(balances);
+  const sum = rows => rows.reduce((a, t) => a + (t.usd ?? 0), 0);
+  const supplied = sum(balances.filter(t => t.kind === 's'));
+  const borrowed = items.reduce((a, x) => a + x.debt, 0), wallet = sum(toks), exchange = sum(venues);
+  const net = wallet + exchange + supplied - borrowed;
+  const missing = [...toks, ...venues].filter(t => t.usd == null).length;
+  const notes = [];
+  if (home.issues.size) notes.push('Incomplete data for ' + [...home.issues].join(', ') + '. Refresh to retry.');
+  if (missing) notes.push(missing + ' unpriced balance' + (missing === 1 ? '' : 's') + ' excluded from net worth.');
+  if (account && want !== 'exchanges' && !data.rates.length) notes.push('Credit markets pending.');
+  const scanned = Object.keys(home.chains).length;
+  $('hState').textContent = home.loading ? 'Reading balances… ' + scanned + '/' + home.ids.length : home.at ? 'Updated ' + home.at.toLocaleTimeString() : '';
+  $('hRefresh').disabled = home.loading;
 
-  // portfolio
-  const tot = wallet + supplied + borrowed || 1;
-  $('hPortfolio').innerHTML = !account
-    ? `<p class="empty" style="margin:0">Connect your wallet to see your loans, deposits and tokens on every network Vess covers, without switching networks. <button class="link" onclick="connect()">Connect wallet</button></p>`
-    : `<div class="muted" style="font-size:13px">Net worth</div><div class="pf-net num">${home.loading && !Object.keys(home.chains).length ? '…' : money(net)}</div>
-       <div class="pf-split"><span class="w">Wallet<b>${money(wallet)}</b></span><span class="s">Supplied<b>${money(supplied)}</b></span><span class="d">Borrowed<b>${money(borrowed)}</b></span>
-         <span>Positions<b>${items.length}</b></span></div>
-       <div class="stack" aria-hidden="true"><i class="w" style="width:${wallet / tot * 100}%"></i><i class="s" style="width:${supplied / tot * 100}%"></i><i class="d" style="width:${borrowed / tot * 100}%"></i></div>`;
+  $('hNote').hidden = !notes.length;
+  $('hNote').textContent = notes.join(' ');
+  const parts = [['w','Wallet',wallet], ['x','Exchanges',exchange], ['s','Supplied',supplied], ['d','Borrowed',borrowed]];
+  const total = parts.reduce((a, p) => a + Math.abs(p[2]), 0) || 1;
+  const pending = home.loading && !toks.length && !venues.length && !items.length;
+  if (account) $('hPortfolio').innerHTML = `<div class="muted" style="font-size:13px">Net worth${home.loading ? ' · updating' : notes.length ? ' · partial' : ' · estimated'}</div>
+       <div class="pf-net num">${pending ? '…' : portfolioMoney(net)}</div>
+       <div class="pf-split">${parts.map(([k,label,value]) => '<span class="' + k + '">' + label + '<b>' + portfolioMoney(value) + '</b></span>').join('')}</div>
+       <div class="stack" aria-hidden="true">${parts.map(([k,,value]) => '<i class="' + k + '" style="width:' + Math.abs(value) / total * 100 + '%"></i>').join('')}</div>`;
+  $('hExchangePanel').hidden = !account || !!FORK || !!(want && want !== 'exchanges');
+  $('hExchangeTotal').textContent = portfolioMoney(exchange);
+  $('hExchanges').innerHTML = venues.map(t => `<li><span><b>${esc(t.name)}</b><small>${esc(t.detail)}</small></span><span class="num">${t.usd == null ? 'Unpriced' : money(t.usd)}</span></li>`).join('')
+    || '<li class="muted">' + (home.loading ? 'Reading accounts…' : 'No exchange balances found.') + '</li>';
+  $('hRows').closest('section').hidden = want === 'exchanges';
+  panel.classList.toggle('no-exchanges', $('hExchangePanel').hidden);
 
   // positions
-  const tabs = [['all', 'All', items], ['loan', 'Loans', items.filter(x => x.kind !== 'deposit')], ['deposit', 'Deposits', items.filter(x => x.kind === 'deposit')]];
+  const tabs = [['all', 'All', items], ['loan', 'Loans', items.filter(x => x.type[1] !== 'dep')], ['deposit', 'Deposits', items.filter(x => x.type[1] === 'dep')]];
   $('hTabs').innerHTML = tabs.map(([k, t, l]) => `<button type="button" data-t="${k}" class="${home.tab === k ? 'on' : ''}">${t}<em>${l.length}</em></button>`).join('');
   const shown = tabs.find(t => t[0] === home.tab)[2];
   $('hRows').innerHTML = !account ? `<tr><td colspan="7" class="empty">Your positions show up here once your wallet is connected.</td></tr>`
@@ -125,7 +226,7 @@ function renderHome() {
         if (x.kind === 'fixed') return `<tr>
           <td class="proto"><b>Morpho Midnight</b><span>${esc(TENOR_NAME[x.p.chain_id] || x.p.chain_id)} · matures ${x.p.matures_at ? fxDate(x.p.matures_at) : '—'}</span></td>
           <td class="hide-sm"><span class="type ${x.type[1]}">${x.type[0].toUpperCase()}</span></td>
-          <td class="r num">${money(x.supplied)}<br><small class="muted">${x.lend ? esc(x.t.symbol) : 'collateral'}</small></td>
+          <td class="r num">${money(x.supplied)}<br><small class="muted">${x.lend ? esc(x.t.symbol) : esc(x.collateral.map(t => t.symbol).join(' + ') || 'collateral')}</small></td>
           <td class="r num hide-sm">${x.debt ? money(x.debt) + `<br><small class="muted">${esc(x.t.symbol)}</small>` : '—'}</td>
           <td class="hide-sm hide-md used">${x.p.health ? `<span class="num lv-${x.p.health.is_healthy ? 'safe' : 'over'}">${x.p.health.is_healthy ? 'healthy' : 'at risk'}</span>` : '—'}</td>
           <td class="r num hide-sm">fixed</td>
@@ -142,15 +243,7 @@ function renderHome() {
   document.querySelectorAll('#hTabs button').forEach(b => b.onclick = () => { home.tab = b.dataset.t; renderHome(); });
   document.querySelectorAll('button[data-h]').forEach(b => b.onclick = () => homeManage(shown[+b.dataset.h], b.dataset.go));
 
-  renderMap();
-
-  // wallet tokens
-  $('hTokTotal').textContent = toks.length ? money(wallet) : '';
-  $('hToks').innerHTML = !account ? '<li class="muted">Connect a wallet to see balances.</li>'
-    : home.loading && !Object.keys(home.chains).length ? '<li class="muted">Reading balances…</li>'
-    : !toks.length ? '<li class="muted">No ETH or stablecoins found on these networks.</li>'
-    : toks.filter(t => t.usd >= 1).slice(0, 12).map(t => `<li><span><b>${esc(t.symbol)}</b><small>${esc(chainLabel(t.chainId))}</small></span><span class="num">${t.amt.toLocaleString(undefined, { maximumFractionDigits: t.amt < 10 ? 4 : 2 })}<small>${t.usd ? money(t.usd) : '—'}</small></span></li>`).join('')
-      + (toks.length > 12 || toks.some(t => t.usd < 1) ? `<li class="muted" style="font-size:12.5px">${toks.filter(t => t.usd >= 1).length > 12 ? `and ${toks.filter(t => t.usd >= 1).length - 12} more · ` : ''}balances under $1 hidden</li>` : '');
+  if (view === 'home') renderMap();
 }
 
 // Manage from Home: put the wallet on the position's network, then open the screen that changes it.
@@ -248,7 +341,7 @@ function drawLines() {
   const map = $('map'), svg = $('mapLines');
   if (!map.offsetParent || getComputedStyle(svg).display === 'none') return;
   const box = map.getBoundingClientRect(), at = id => { const b = $(id)?.getBoundingClientRect(); return b && { l: b.left - box.left, r: b.right - box.left, y: b.top - box.top + b.height / 2 }; };
-  let out = `<defs><linearGradient id="mGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${box.width}" y2="0"><stop offset="0" stop-color="#ffc045"/><stop offset=".55" stop-color="#ff7a1a"/><stop offset="1" stop-color="#e8361b"/></linearGradient></defs>`;
+  let out = `<defs><linearGradient id="mGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${box.width}" y2="0"><stop offset="0" stop-color="#b3e8cd"/><stop offset=".55" stop-color="#92cfb1"/><stop offset="1" stop-color="#5e957d"/></linearGradient></defs>`;
   for (const e of mapEdges) {
     const A = at(e.from), B = at(e.to); if (!A || !B) continue;
     const x1 = A.r, x2 = B.l, dx = Math.max(24, (x2 - x1) * 0.5), dur = (2.4 / (1 + e.rate * 25)).toFixed(2);
@@ -265,6 +358,14 @@ new ResizeObserver(() => requestAnimationFrame(drawLines)).observe($('map'));
 $('mAmt').oninput = renderHome;
 document.querySelectorAll('#mSeg button').forEach(b => b.onclick = () => switchAsset(b.dataset.v));
 
-$('hChain').onchange = renderHome;
-$('hRefresh').onclick = () => { home.for = null; renderHome(); if (!account) connect(); };
+$('hBalanceTabs').onclick = e => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  home.scope = button.dataset.scope;
+  $('hBalances').scrollTop = 0;
+  renderHome();
+};
+$('hSearch').oninput = () => { $('hBalances').scrollTop = 0; renderHome(); };
+$('hChain').onchange = () => { $('hBalances').scrollTop = 0; renderHome(); };
+$('hRefresh').onclick = () => { if (account) { homeDirty(); renderHome(); } else connect(); };
 renderHome();
