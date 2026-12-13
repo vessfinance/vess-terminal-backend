@@ -9,7 +9,7 @@ Vess never holds wallet keys or funds. For Rysk covered calls and cash-secured p
 
 ## Portfolio
 
-Open **Portfolio** and choose **Wallet** to see token balances by network, or **All holdings** to include credit and exchange balances. Search by ticker, network or token address. The same breakdown appears at the top of Home when connected.
+Open **Portfolio** and choose **Wallet** to see token balances by network, or **All holdings** to include credit and exchange balances. Search by ticker, network or token address. On Home, the same breakdown appears below “Where should your money go?” when connected.
 
 The browser reads public RPCs, Routescan, Hyperliquid and the Vess relays for Derive and Tenor using the connected address. No wallet signature is needed. Vess uses public token prices and checks DeFiLlama by contract for missing prices. Tokens with no price remain visible but do not contribute to the total.
 

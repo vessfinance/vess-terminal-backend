@@ -20,7 +20,7 @@ One page, no backend custody: every action is signed by the user's own wallet.
 ## Home
 - **Money map**: type an amount (USDC / USDT / ETH) → see the best move, with live branches for Lend, Borrow, 2× Leverage and Perps; click any market to jump there prefilled.
 - **Portfolio** combines wallet tokens, exchange equity and supplied assets, less debt. View all balances together, filter by network or select **Exchanges only**. Unpriced tokens stay visible. Missing reads are flagged.
-- **Token breakdown** opens on the Wallet tab in Portfolio and at the top of Home after connecting. Search by symbol, network or contract. All holdings includes credit and exchange balances, with debts shown as negative amounts.
+- **Token breakdown** opens on the Wallet tab in Portfolio and below “Where should your money go?” on Home after connecting. Search by symbol, network or contract. All holdings includes credit and exchange balances, with debts shown as negative amounts.
 - **Wallet** scans native balances and selected ERC-20 contracts on 16 networks, plus tokens discovered through Routescan. The list includes small balances and tokens outside Vess credit markets.
 - **Exchanges** includes Derive subaccounts, Hyperliquid spot balances, vaults and supported perps, plus estimated GMX and gTrade positions with supported collateral. Locked Rysk options and unsupported protocols are outside this estimate.
 - **Credit** includes Lend, Borrow, PT Loop, Leverage and Fixed Rates. Manage supported positions directly from Home.

@@ -166,9 +166,7 @@ function renderHome() {
   }
   const view = document.body.dataset.view;
   if (view !== 'home' && view !== 'portfolio') return;
-  const panel = $('homeView'), map = $('map').parentElement;
-  if (account && panel.previousElementSibling === map) map.before(panel);
-  if (!account && panel.nextElementSibling === map) map.after(panel);
+  const panel = $('homeView');
   if (account && !home.loading && (!home.at || home.dirty || Date.now() - home.at > 60000)) loadHome();
   const all = Portfolio.merge(home.index, home.chains);
   const sel = $('hChain'), cur = sel.value;
