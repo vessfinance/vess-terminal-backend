@@ -158,6 +158,33 @@ function renderBreakdown(rows) {
   }).join('');
 }
 
+function renderComparisons(items) {
+  const ideas = Portfolio.comparisons(items, data, fits);
+  $('hIdeas').hidden = !ideas.length;
+  $('hMatches').innerHTML = ideas.map(({ loan, amount, current: a, target: b, saving }, i) =>
+    `<div class="comparison">
+      <div><small>${esc(a.chain)} · ${esc(fmtAmt(amount))} ${esc(a.asset.symbol)} ${loan ? 'borrowed' : 'supplied'}</small>
+        <b>${esc(a.protocol)} ${pct(a.apy)} → ${esc(b.protocol)} ${pct(b.apy)} APY</b>
+        <small>${esc(b.market)} · Liquidity ${fmtUsd(a.liquidityUsd)} → ${fmtUsd(b.liquidityUsd)}</small>
+        ${loan ? `<small>Liquidation threshold ${pct(a.lt)} → ${pct(b.lt)} · Collateral yield ${pct(a.colApy)} → ${pct(b.colApy)}</small>` : ''}
+      </div>
+      <div><small>${loan ? 'Estimated savings' : 'Additional yield'}</small><b class="saving num">${portfolioMoney(saving)}/yr</b></div>
+      <button type="button" class="btn btn-sm" data-review="${i}">Review ${esc(b.protocol)}</button>
+    </div>`).join('');
+  $('hMatches').querySelectorAll('[data-review]').forEach(button => button.onclick = () => {
+    const { loan, target, amount, col } = ideas[+button.dataset.review];
+    mapGo(loan ? 'borrow' : 'lend', target, { amt: loan ? col : amount, bAmt: amount });
+    // Point to this exact market, even if another row tops the unfiltered APY list.
+    requestAnimationFrame(() => {
+      const index = (loan ? candidates() : lendList()).indexOf(target);
+      const row = $(loan ? 'rows' : 'lendRows').children[index];
+      if (!row) return;
+      row.scrollIntoView({ block: 'center' });
+      row.animate([{ backgroundColor: 'rgba(135,203,170,.34)' }, { backgroundColor: 'transparent' }], 3500);
+    });
+  });
+}
+
 function renderHome() {
   if (home.owner !== account) {
     home = emptyHome(account);
@@ -165,9 +192,10 @@ function renderHome() {
     $('hSearch').value = '';
   }
   const view = document.body.dataset.view;
-  if (view !== 'home' && view !== 'portfolio') return;
+  if (view !== 'home') return;
+  if (!account) return renderMap();
   const panel = $('homeView');
-  if (account && !home.loading && (!home.at || home.dirty || Date.now() - home.at > 60000)) loadHome();
+  if (!home.loading && (!home.at || home.dirty || Date.now() - home.at > 60000)) loadHome();
   const all = Portfolio.merge(home.index, home.chains);
   const sel = $('hChain'), cur = sel.value;
   const nets = new Set([...home.ids.map(String), ...all.map(t => String(t.chainId)), ...home.fixed.map(p => String(p.chain_id))]);
@@ -184,6 +212,7 @@ function renderHome() {
   const venues = (!want || want === 'exchanges') ? home.exchanges.slice().sort((a, b) => (b.usd || 0) - (a.usd || 0)) : [];
   const balances = Portfolio.breakdown(toks, venues, items);
   renderBreakdown(balances);
+  renderComparisons(items);
   const sum = rows => rows.reduce((a, t) => a + (t.usd ?? 0), 0);
   const supplied = sum(balances.filter(t => t.kind === 's'));
   const borrowed = items.reduce((a, x) => a + x.debt, 0), wallet = sum(toks), exchange = sum(venues);
@@ -217,8 +246,7 @@ function renderHome() {
   const tabs = [['all', 'All', items], ['loan', 'Loans', items.filter(x => x.type[1] !== 'dep')], ['deposit', 'Deposits', items.filter(x => x.type[1] === 'dep')]];
   $('hTabs').innerHTML = tabs.map(([k, t, l]) => `<button type="button" data-t="${k}" class="${home.tab === k ? 'on' : ''}">${t}<em>${l.length}</em></button>`).join('');
   const shown = tabs.find(t => t[0] === home.tab)[2];
-  $('hRows').innerHTML = !account ? `<tr><td colspan="7" class="empty">Your positions show up here once your wallet is connected.</td></tr>`
-    : home.loading && !Object.keys(home.chains).length ? `<tr><td colspan="7" class="empty">Reading every network…</td></tr>`
+  $('hRows').innerHTML = home.loading && !Object.keys(home.chains).length ? `<tr><td colspan="7" class="empty">Reading every network…</td></tr>`
     : !shown.length ? `<tr><td colspan="7" class="empty">No ${home.tab === 'all' ? 'positions' : home.tab === 'loan' ? 'loans' : 'deposits'} yet${want ? ' on this network' : ''}. <a class="link" href="#lend">Earn on stablecoins</a> or <a class="link" href="#borrow">borrow against ETH</a>.</td></tr>`
     : shown.map((x, i) => { const r = x.r, lv = x.st && x.debt ? levelOf(x.st.used) : null;
         if (x.kind === 'fixed') return `<tr>
@@ -241,7 +269,7 @@ function renderHome() {
   document.querySelectorAll('#hTabs button').forEach(b => b.onclick = () => { home.tab = b.dataset.t; renderHome(); });
   document.querySelectorAll('button[data-h]').forEach(b => b.onclick = () => homeManage(shown[+b.dataset.h], b.dataset.go));
 
-  if (view === 'home') renderMap();
+  renderMap();
 }
 
 // Manage from Home: put the wallet on the position's network, then open the screen that changes it.
@@ -268,7 +296,7 @@ function mapModel() {
   const P = data.ethUsd || 0, amt = +$('mAmt').value || 0, isEth = mapAsset === 'ETH', usd = isEth ? amt * P : amt;
   const stable = r => mapAsset === 'USDT' ? isUsdt(r.asset.symbol) : r.asset.symbol === 'USDC';
   const lendAll = (data.lend || []).filter(r => (isEth ? r.asset.symbol === 'USDC' : stable(r)) && fits(r, isEth ? 1000 : usd));
-  const bAmt = usd * 0.4; // borrow 40% of the ETH's value: safe on every market listed
+  const bAmt = Math.round(usd * 0.4); // borrow 40% of the ETH's value: safe on every market listed
   const borrowAll = data.rates.filter(r => r.liquidityUsd == null || r.liquidityUsd >= Math.max(bAmt, 1e4));
   const levAll = levMarkets().filter(r => r.liquidityUsd == null || r.liquidityUsd >= 1e5).sort((a, b) => netAt(b, 2) - netAt(a, 2));
   return { P, amt, isEth, usd, bAmt, groups: [
@@ -326,11 +354,11 @@ function switchAsset(a) {
 }
 // open the screen that acts on this branch, prefilled
 function mapGo(s, r, m) {
-  if (s === 'lend') { $('lendAmt').value = m.amt; lendWant = mapAsset === 'USDT' ? 'USDT' : 'USDC'; lendChain = r ? String(r.chainId) : '';
-    document.querySelectorAll('#lendSeg button').forEach(x => x.classList.toggle('on', x.dataset.v === lendWant)); location.hash = '#lend'; }
+  if (s === 'lend') { $('lendAmt').value = m.amt; lendWant = (r ? isUsdt(r.asset.symbol) : mapAsset === 'USDT') ? 'USDT' : 'USDC'; lendChain = r ? String(r.chainId) : '';
+    document.querySelectorAll('#lendSeg button').forEach(x => { x.classList.toggle('on', x.dataset.v === lendWant); x.setAttribute('aria-checked', x.dataset.v === lendWant); }); location.hash = '#lend'; }
   else if (s === 'borrow') { const a = r && isUsdt(r.asset.symbol) ? 'USDT' : 'USDC';
-    $('amount').value = Math.round(m.bAmt); $('collateral').value = m.amt; colAuto = false; $('asset').value = a; $('chain').value = r ? String(r.chainId) : '';
-    document.querySelectorAll('#borrow .seg button').forEach(x => x.classList.toggle('on', x.dataset.v === a)); location.hash = '#borrow'; render(); }
+    $('amount').value = m.bAmt; $('collateral').value = m.amt; colAuto = false; $('asset').value = a; $('chain').value = r ? String(r.chainId) : '';
+    document.querySelectorAll('#borrow .seg button').forEach(x => { x.classList.toggle('on', x.dataset.v === a); x.setAttribute('aria-checked', x.dataset.v === a); }); location.hash = '#borrow'; render(); }
   else if (s === 'perps') { if (r) { pp.coin = r.name; pp.sel = { v: 'hl', id: r.name }; } $('ppSz').value = Math.max(10, Math.round(m.usd)); location.hash = '#perps'; }
   else if (s === 'lev') { if (r) lev.key = mkey(r); lev.L = 2; lev.tab = 'adjust'; $('levDep').value = m.amt; location.hash = '#leverage'; }
 }

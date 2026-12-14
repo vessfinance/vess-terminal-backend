@@ -1,0 +1,108 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
+
+const script = (name: string) => readFileSync(new URL('../../' + name, import.meta.url), 'utf8');
+const owner = '0x' + '11'.repeat(20);
+function snapshot(time: number, ...coins: string[]) {
+  return { time, marginSummary: { accountValue: '500' }, withdrawable: '375',
+    assetPositions: coins.map(coin => ({ position: { coin, leverage: { value: 2 }, szi: '1' } })) };
+}
+
+function screen() {
+  const nodes = new Map();
+  function $(id: string) {
+    if (!nodes.has(id)) nodes.set(id, {});
+    return nodes.get(id);
+  }
+  const read = vi.fn(async (dex: string): Promise<unknown> => snapshot(1, dex ? dex + ':SP500' : 'ETH'));
+  const orders = vi.fn(async (): Promise<unknown> => [{ coin: 'ETH', oid: 1 }]);
+  const ui = runInNewContext(script('perps.js') + '\n({ pp, loadUser, hlPositions, renderPositions2 })', {
+    document: { body: { dataset: { view: 'home' } }, querySelectorAll: () => [], addEventListener() {} },
+    VENUES: {}, $, clearInterval, account: owner, busy: false, esc: String, money: String, pct: String,
+    fetch: () => new Promise(() => {}), AbortSignal, setTimeout: (fn: () => void) => fn(),
+    HL: { info: ({ type, dex }: { type: string; dex?: string }) =>
+      type === 'clearinghouseState' ? read(dex || '') : orders() },
+  });
+  ui.pp.userFor = owner;
+  ui.pp.agg = { rows: [] };
+  return { ...ui, $, read, orders, draw() { ui.renderPositions2(); return $('ppRows').innerHTML; } };
+}
+
+describe('Hyperliquid position updates', () => {
+  it('distinguishes an unread account from a confirmed empty account', async () => {
+    const w = screen();
+    expect(w.draw()).toContain('Loading positions');
+    w.read.mockRejectedValueOnce(Error('timeout'));
+    await w.loadUser();
+    expect(w.draw()).toContain('Waiting for Hyperliquid');
+    w.read.mockResolvedValueOnce(snapshot(2));
+    await w.loadUser();
+    expect(w.draw()).toContain('No positions open');
+    expect(w.$('ppSync').hidden).toBe(true);
+  });
+
+  it('keeps the last positions and orders on errors while other dexes keep updating', async () => {
+    const w = screen();
+    w.pp.agg.rows = [{ v: 'hl', dex: 'xyz' }];
+    await w.loadUser();
+    w.read.mockImplementation(async (dex: string) => {
+      if (dex) throw Error('429');
+      return snapshot(2, 'ETH', 'BTC');
+    });
+    w.orders.mockRejectedValueOnce(Error('offline'));
+    w.pp.agg.rows = []; // partial markets response
+    await w.loadUser();
+    expect(w.draw()).toContain('BTC');
+    expect(w.draw()).toContain('SP500');
+    expect(w.$('ppSync').textContent).toContain('xyz');
+    expect(w.pp.orders).toHaveLength(1);
+    w.read.mockImplementation(async (dex: string) => dex ? snapshot(3) : snapshot(3, 'ETH', 'BTC'));
+    w.orders.mockResolvedValue([]);
+    await w.loadUser();
+    expect(w.draw()).not.toContain('SP500');
+    expect(w.pp.orders).toEqual([]);
+    expect(w.$('ppSync').hidden).toBe(true);
+  });
+
+  it('confirms a disappearance and rejects malformed or older snapshots', async () => {
+    const w = screen();
+    await w.loadUser();
+    w.read.mockResolvedValueOnce(snapshot(2)).mockResolvedValueOnce(snapshot(3, 'ETH'));
+    await w.loadUser();
+    expect(w.draw()).toContain('ETH');
+    for (const invalid of [null, { error: 'busy' }, snapshot(1), { ...snapshot(4), assetPositions: [{}] }]) {
+      w.read.mockResolvedValueOnce(invalid);
+      await w.loadUser();
+      expect(w.draw()).toContain('ETH');
+      expect(w.$('ppSync').hidden).toBe(false);
+    }
+    w.read.mockResolvedValue(snapshot(5));
+    await w.loadUser();
+    expect(w.draw()).toContain('No positions open');
+  });
+
+  it('shares slow polls and ignores a superseded response or a previous session', async () => {
+    const w = screen();
+    let resolve!: (state: unknown) => void;
+    w.read.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const slow = Promise.all([w.loadUser(false), w.loadUser(false)]);
+    await w.loadUser(true);
+    expect(w.read).toHaveBeenCalledTimes(2);
+    resolve(snapshot(2, 'BTC'));
+    await slow;
+    expect(w.draw()).not.toContain('BTC');
+    const prior = w.loadUser();
+    w.pp.sync = null;
+    w.pp.dst = {};
+    await prior;
+    expect(w.hlPositions()).toEqual([]);
+  });
+
+  it('rejects HTTP errors even if they contain valid JSON', async () => {
+    const hl = runInNewContext(script('hl.js') + '\nwindow.HL', {
+      window: { ethers: {} }, fetch: async () => new Response('[]', { status: 429 }),
+    });
+    await expect(hl.info({ type: 'frontendOpenOrders' })).rejects.toThrow('429');
+  });
+});

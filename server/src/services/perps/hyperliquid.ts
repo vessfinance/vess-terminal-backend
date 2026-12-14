@@ -4,7 +4,7 @@ import type { PerpRow } from '../../types.js';
 import { type Categories, getJson, HOURS_PER_YEAR, norm, tradfiCat } from './common.js';
 
 const INFO = 'https://api.hyperliquid.xyz/info';
-interface Universe { name: string; szDecimals: number; maxLeverage: number; onlyIsolated?: boolean; isDelisted?: boolean }
+interface Universe { name: string; szDecimals: number; maxLeverage: number; onlyIsolated?: boolean; isDelisted?: boolean; deployerFeeScale?: string; growthMode?: string }
 interface Ctx { funding: string; openInterest: string; prevDayPx: string; dayNtlVlm: string; markPx: string | null }
 
 export async function hyperliquid(cats: Categories): Promise<PerpRow[]> {
@@ -18,6 +18,7 @@ export async function hyperliquid(cats: Categories): Promise<PerpRow[]> {
       const x = ctx[i]; if (u.isDelisted || !x?.markPx) return;
       const raw = dex ? u.name.split(':')[1]! : u.name, s = norm(raw), f = +x.funding, px = +x.markPx;
       out.push({ v: 'hl', dex, id: u.name, a: dex ? 100000 + k * 10000 + i : i, s, n: raw,
+        deployerFeeScale: u.deployerFeeScale, growthMode: u.growthMode,
         c: dex ? tradfiCat(s, cats) : cats[s] && cats[s] !== 'crypto' ? cats[s] : 'crypto',
         px, ch: +x.prevDayPx ? px / +x.prevDayPx - 1 : null, vol: +x.dayNtlVlm, oi: +x.openInterest * px,
         fl: f * HOURS_PER_YEAR, fs: -f * HOURS_PER_YEAR, lev: u.maxLeverage, sz: u.szDecimals, iso: !!u.onlyIsolated });

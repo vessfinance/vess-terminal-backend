@@ -27,15 +27,32 @@ async function loadTokens(id) {
   if (!sw.tokens[id]) sw.tokens[id] = (await lifi('/tokens', { chains: id })).tokens[id] || [];
   return sw.tokens[id];
 }
+function resetSwapWallet() {
+  clearTimeout(swTimer);
+  ++swSeq;
+  Object.assign(sw, { track: null, bal: {}, quote: null, qKey: '', qErr: '', qBusy: false });
+  $('swFromBal').textContent = $('swToBal').textContent = '';
+  sw.needsQuote = sw.ready;
+}
 async function swInit() {
-  if (sw.ready || sw.initing) return; sw.initing = true;
+  if (sw.ready || sw.initing) return;
+  sw.initing = true;
+  sw.initFailed = false;
+  renderSwap();
   try {
     sw.chains = (await lifi('/chains', { chainTypes: 'EVM' })).chains.filter(c => c.mainnet).sort((a, b) => a.name.localeCompare(b.name));
     const [a, b] = await Promise.all([loadTokens(sw.from.chainId), loadTokens(sw.to.chainId)]);
     sw.from.token = a.find(t => t.symbol === 'USDC') || a[0]; sw.to.token = b.find(isNative) || b[0];
+    if (!sw.from.token || !sw.to.token) throw Error('Missing token list');
     sw.ready = true;
-  } catch (e) { log('Swap: ' + e.message, 'bad'); }
-  sw.initing = false; renderSwap(); requote();
+  } catch {
+    sw.initFailed = true;
+    delete sw.tokens[sw.from.chainId];
+    delete sw.tokens[sw.to.chainId];
+  }
+  sw.initing = false;
+  renderSwap();
+  if (sw.ready) requote();
 }
 
 // balances via the chain's public RPC (from LI.FI's chain list), so no network switch is needed to see them
@@ -100,7 +117,7 @@ async function swGo() {
     const what = `${cross ? 'Bridge' : 'Swap'} ${fmtAmt(amt)} ${from.symbol} → ${q.action.toToken.symbol} via ${q.toolDetails?.name || q.tool}`;
     const hash = (await sendTx(what, s, { to: t.to, data: t.data, value: BigInt(t.value || 0) })) || (await flushBatch(what));
     sw.bal = {};
-    if (cross && hash) { sw.track = { hash, q, status: 'PENDING', sub: '' }; trackBridge(); }
+    if (cross && hash && account && same(account, q.action.fromAddress)) { sw.track = { hash, q, status: 'PENDING', sub: '' }; trackBridge(); }
     else log(`${what}: done.`, 'ok');
   } catch (e) { batch = null; log(e.shortMessage || e.reason || e.message, 'bad'); }
   busy = false; renderSwap();
@@ -111,6 +128,7 @@ async function trackBridge() {
   for (let i = 0; i < 360 && sw.track === tr; i++) {
     try {
       const st = await lifi('/status', { txHash: tr.hash, fromChain: tr.q.action.fromChainId, toChain: tr.q.action.toChainId, bridge: tr.q.tool });
+      if (tr !== sw.track) return;
       tr.status = st.status; tr.sub = st.substatusMessage || st.substatus || ''; tr.recv = st.receiving; renderSwap();
       if (st.status === 'DONE') { log(`Arrived on ${chainOf(tr.q.action.toChainId)?.name}: ${fmtAmt(+ethers.formatUnits(st.receiving?.amount || tr.q.estimate.toAmount, tr.q.action.toToken.decimals))} ${tr.q.action.toToken.symbol}.`, 'ok'); sw.bal = {}; return; }
       if (st.status === 'FAILED') { log('Bridge failed: ' + (tr.sub || 'see the explorer link'), 'bad'); return; }
@@ -125,7 +143,16 @@ const tokBtn = side => { const { chainId, token } = sw[side], c = chainOf(chainI
 
 async function renderSwap() {
   if (document.body.dataset.view !== 'swap') return;
-  if (!sw.ready) { swInit(); $('swRoute').innerHTML = '<p class="muted">Loading chains and tokens…</p>'; return; }
+  for (const id of ['swFromTok', 'swToTok', 'swGo', 'swFlip', 'swMax']) $(id).disabled = !sw.ready;
+  if (!sw.ready) {
+    if (!sw.initing && !sw.initFailed) return swInit();
+    $('swRoute').innerHTML = sw.initFailed
+      ? '<h3>Route unavailable</h3><p class="muted">Couldn’t load networks and tokens.</p><button type="button" class="btn" id="swRetry">Try again</button>'
+      : '<p class="muted">Loading networks and tokens…</p>';
+    if (sw.initFailed) $('swRetry').onclick = swInit;
+    return;
+  }
+  if (sw.needsQuote) { sw.needsQuote = false; requote(); }
   // a preview quote was priced for a placeholder sender: re-quote for the connected wallet
   if (account && sw.quote && sw.quote.action.fromAddress?.toLowerCase() !== account.toLowerCase() && !sw.qBusy) requote();
   const q = sw.quote, amt = +$('swAmt').value || 0, f = sw.from.token, t = sw.to.token;

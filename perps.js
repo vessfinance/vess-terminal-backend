@@ -61,28 +61,95 @@ async function loadMarkets(dex = curDex()) {
   pp.markets = [...pp.markets.filter(m => (m.dex || '') !== dex), ...ms];
   for (const m of ms) pp.mids[m.name] = m.midPx || m.markPx;
 }
-const hlDexes = () => [...new Set(['', ...aggRows().filter(isHl).map(r => r.dex)])];
-async function loadUser() {
-  if (!account) { pp.st = null; pp.dst = {}; pp.orders = []; return; }
+// Keep polling previously seen dexes even if a partial markets refresh omits them.
+const hlDexes = () => [...new Set(['', curDex(), ...Object.keys(pp.dst), ...aggRows().filter(isHl).map(r => r.dex || '')])];
+
+// Each account has independent reads for each dex. Regular ticks share in-flight
+// requests. A refresh after trading supersedes an older read for the same key.
+function refreshHl(sync, key, read, apply, force = false) {
+  if (!force && sync.pending.has(key)) return sync.pending.get(key);
+  const current = () => pp.sync === sync && sync.pending.get(key) === task;
+  const task = Promise.resolve().then(read).then(value => {
+    if (!current()) return;
+    apply(value);
+    sync.failed.delete(key);
+  }).catch(() => {
+    if (current()) sync.failed.add(key);
+  }).finally(() => {
+    if (!current()) return;
+    sync.pending.delete(key);
+    // Don't make the account wait for the chart, other dexes or Arbitrum RPCs.
+    if (!sync.frame && document.body.dataset.view === 'perps') {
+      sync.frame = requestAnimationFrame(() => {
+        sync.frame = null;
+        if (pp.sync !== sync || document.body.dataset.view !== 'perps') return;
+        renderPositions2();
+        if (isHl(selRow())) renderTicket();
+      });
+    }
+  });
+  sync.pending.set(key, task);
+  return task;
+}
+
+async function loadUser(force = true) {
+  if (!account) return;
   const user = account.toLowerCase(), dex = curDex();
-  if (pp.userFor !== user) { // once per wallet: approvals, fee tier, account mode
-    pp.userFor = user;
-    const [fee, agents, approved, mode] = await Promise.all([HL.info({ type: 'userFees', user }).catch(() => null), HL.info({ type: 'extraAgents', user }).catch(() => []),
-      HL.info({ type: 'maxBuilderFee', user, builder: BUILDER }).catch(() => 0), HL.info({ type: 'userAbstraction', user }).catch(() => null)]);
-    if (user !== account?.toLowerCase()) return;
-    if (fee?.userCrossRate) pp.fee = +fee.userCrossRate;
-    const key = agentKey(); pp.agentOk = !!key && agents.some(a => a.address.toLowerCase() === new ethers.Wallet(key).address.toLowerCase());
-    pp.approved = +approved || 0;
-    pp.unified = /unified|portfolio/i.test(String(mode || '')); // these modes margin every dex from one spot balance
+  const sync = pp.sync ??= { pending: new Map(), failed: new Set(), orders: {} };
+  const info = (type, d) => HL.info({ type, user, ...(d ? { dex: d } : {}) }, AbortSignal.timeout(6000));
+  const tasks = [];
+  if (pp.userFor !== user) {
+    tasks.push(refreshHl(sync, 'settings', () => Promise.all([
+      info('userFees').catch(() => null), info('extraAgents').catch(() => []),
+      HL.info({ type: 'maxBuilderFee', user, builder: BUILDER }, AbortSignal.timeout(6000)).catch(() => 0),
+      info('userAbstraction').catch(() => null),
+    ]), ([fee, agents, approved, mode]) => {
+      if (fee?.userCrossRate) pp.fee = +fee.userCrossRate;
+      const key = agentKey();
+      pp.agentOk = !!key && agents.some(a => a.address.toLowerCase() === new ethers.Wallet(key).address.toLowerCase());
+      pp.approved = +approved || 0;
+      pp.unified = /unified|portfolio/i.test(String(mode || ''));
+      pp.userFor = user;
+    }));
   }
-  // margin state on every USDC dex (cheap: weight 2 each), open orders for the main dex + the one on screen
-  const dexs = hlDexes(), [sts, orders, spot] = await Promise.all([Promise.all(dexs.map(d => HL.info(d ? { type: 'clearinghouseState', user, dex: d } : { type: 'clearinghouseState', user }).catch(() => null))),
-    Promise.all([...new Set(['', dex])].map(d => HL.info(d ? { type: 'frontendOpenOrders', user, dex: d } : { type: 'frontendOpenOrders', user }).catch(() => []))),
-    pp.unified ? HL.info({ type: 'spotClearinghouseState', user }).catch(() => null) : null]);
-  if (user !== account?.toLowerCase()) return;
-  pp.dst = Object.fromEntries(dexs.map((d, i) => [d, sts[i]])); pp.st = pp.dst[''];
-  pp.orders = orders.flat();
-  if (spot) { const u = spot.balances?.find(b => b.coin === 'USDC'); pp.spotUsdc = u ? +u.total - +u.hold : 0; }
+
+  for (const d of hlDexes()) {
+    const previous = pp.dst[d];
+    const snapshot = async () => {
+      const state = await info('clearinghouseState', d);
+      if (!Array.isArray(state?.assetPositions) || state.marginSummary?.accountValue == null ||
+          !state.assetPositions.every(x => x?.position?.coin && typeof x.position.szi === 'string' && x.position.leverage) ||
+          state.time < previous?.time) throw Error('Incomplete or outdated Hyperliquid state');
+      return state;
+    };
+    tasks.push(refreshHl(sync, 'positions:' + d, async () => {
+      const next = await snapshot();
+      // Confirm a disappearing position once. A temporary empty snapshot must
+      // not flash "No positions open" or clear the other dexes.
+      if (previous?.assetPositions.some(p => !next.assetPositions.some(n => n.position.coin === p.position.coin))) {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (pp.sync === sync) return snapshot();
+      }
+      return next;
+    }, state => {
+      pp.dst[d] = state;
+      if (!d) pp.st = state;
+    }, force));
+  }
+  for (const d of new Set(['', dex, ...Object.keys(sync.orders).filter(d => sync.orders[d].length)])) {
+    tasks.push(refreshHl(sync, 'orders:' + d, () => info('frontendOpenOrders', d), orders => {
+      if (!Array.isArray(orders)) throw Error('Incomplete orders');
+      sync.orders[d] = orders;
+      pp.orders = Object.values(sync.orders).flat();
+    }, force));
+  }
+  await Promise.all(tasks);
+  if (pp.sync === sync && pp.unified) {
+    await refreshHl(sync, 'spot', () => info('spotClearinghouseState'), spot => {
+      const u = spot.balances.find(b => b.coin === 'USDC');
+      pp.spotUsdc = u ? +u.total - +u.hold : 0;
+    }, force);
+  }
 }
 const hlAvail = (dex = curDex()) => pp.unified ? pp.spotUsdc : +(pp.dst[dex]?.withdrawable || 0);
 const hlEquity = () => Object.values(pp.dst).reduce((a, s) => a + +(s?.marginSummary?.accountValue || 0), 0) + (pp.unified ? pp.spotUsdc : 0);
@@ -110,7 +177,7 @@ const ready = () => !!account && pp.agentOk && (!pp.builderOk || pp.approved >= 
 async function tick() {
   if (document.body.dataset.view !== 'perps' || document.visibilityState !== 'visible') return;
   try {
-    await Promise.all([Date.now() - pp.aggAt > 15e3 ? loadAgg() : null, loadMarkets(), loadUser(), checkBuilder(), loadPools(), pp.tab === 'hist' && account ? loadFills() : null]);
+    await Promise.all([Date.now() - pp.aggAt > 15e3 ? loadAgg() : null, loadMarkets(), loadUser(false), checkBuilder(), loadPools(), pp.tab === 'hist' && account ? loadFills() : null]);
     renderPerps(true);
   } catch (e) { console.warn('[perps]', e.message); }
 }
@@ -337,6 +404,7 @@ function renderPerps(fromTick) {
   if (document.body.dataset.view !== 'perps') { clearInterval(pp.timer); pp.timer = null; clearInterval(bookTimer); bookTimer = null; wsSync(); return; }
   if (!pp.timer) { pp.timer = setInterval(tick, 4000); tick(); }
   if (!bookTimer) { bookTimer = setInterval(pollBook, 1000); pollBook(); }
+  renderPositions2();
   const r = selRow();
   if (!r) { $('ppStats').innerHTML = '<dd class="muted">Loading markets…</dd>'; return; }
   if (isHl(r) && !market(r.id)) { loadMarkets(r.dex || '').then(() => { if (!market(r.id)) { pp.sel = { v: 'hl', id: 'ETH' }; pp.coin = 'ETH'; } renderPerps(); }).catch(e => log(e.message, 'bad')); return; }
@@ -350,7 +418,7 @@ function renderPerps(fromTick) {
   renderBar(r);
   if (!$('ppPick').hidden && !fromTick) renderPicker();
   if (isPool(r)) renderPool(r); else renderBook();
-  renderTicket(); renderPositions2();
+  renderTicket();
 }
 
 function renderBar(r) {
@@ -370,11 +438,30 @@ function renderBar(r) {
   if (m) st.push(['Funding / 1h', (+m.funding * 100).toFixed(4) + '%', +m.funding >= 0 ? 'up' : 'dn', '', 'Paid every hour; positive means longs pay shorts']);
   st.push(['Long / short per year', `${yr(r.fl)} / ${yr(r.fs)}`, '', '', isPool(r) ? 'Funding + borrow fee, yearly. Negative = that side earns.' : 'Funding, yearly. Negative = that side earns.']);
   $('ppStats').innerHTML = st.map(([k, v, cls = '', hide = '', t = '']) => `<div class="${hide}"${t ? ` title="${esc(t)}"` : ''}><dt>${k}</dt><dd class="${cls}">${v}</dd></div>`).join('');
-  // every venue listing this asset, cost for the side you're on; ★ = recommended
-  const long = pp.side === 'long', rec = recommend(sibs(r), long), all = sibs(r).sort((a, b) => (canTrade(b) - canTrade(a)) || ((long ? a.fl : a.fs) ?? 9) - ((long ? b.fl : b.fs) ?? 9));
-  $('ppVenues').innerHTML = `<span class="muted">${long ? 'Long' : 'Short'} ${esc(r.s)} on</span>` + all.map(x => `<button type="button" class="vchip ${x === r ? 'on' : ''} ${canTrade(x) ? '' : 'ext'}" data-v="${x.v}" data-id="${esc(x.id)}"
-      title="${esc(venueName(x))}: ${long ? 'longs' : 'shorts'} pay ${yr(long ? x.fl : x.fs)}/yr · OI ${fmtUsd(x.oi || 0)}${canTrade(x) ? '' : ' · opens on ' + esc(VENUES[x.v].name)}">${rec?.row === x ? '★ ' : ''}${esc(venueName(x))} <b class="num ${(long ? x.fl : x.fs) > 0 ? 'dn' : 'up'}">${yr(long ? x.fl : x.fs)}</b>${canTrade(x) ? '' : ' ↗'}</button>`).join('')
-    + (rec && rec.row !== r ? `<span class="muted rec-why">★ ${esc(venueName(rec.row))}: ${esc(rec.why)}</span>` : rec ? `<span class="muted rec-why">★ recommended: ${esc(rec.why)}</span>` : '');
+  renderVenueCosts(r);
+}
+
+function venueFees() {
+  return { hl: pp.fee, builder: useBuilder() ? BUILDER_F / 1e5 : 0 };
+}
+function costLabel(usd) {
+  if (usd == null) return '—';
+  if (usd && Math.abs(usd) < 0.01) return (usd < 0 ? '−' : '') + '<$0.01';
+  return (usd < 0 ? '−' : '') + '$' + Math.abs(usd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function renderVenueCosts(r) {
+  const size = +$('ppSz').value || 0, long = pp.side === 'long';
+  const ranked = rankVenues(sibs(r), long, size, venueFees());
+  const first = ranked[0], best = first && !first.reason ? first : null;
+  const heading = (long ? 'Long ' : 'Short ') + r.s + ' · ' + money(size);
+  $('ppVenues').innerHTML = `<span class="muted">${esc(heading)}</span>` + ranked.map(item => {
+    const { row, fee, daily, depth, reason } = item;
+    const liquidity = (row.v === 'gmx' ? 'Pool capacity ' : 'Open interest + 24h volume ') + fmtUsd(depth);
+    const hint = [reason, liquidity, 'Annual holding rate ' + yr(long ? row.fl : row.fs), canTrade(row) ? '' : 'External venue'].filter(Boolean).join(' · ');
+    return `<button type="button" class="vchip ${row === r ? 'on' : ''} ${canTrade(row) ? '' : 'ext'}" data-v="${row.v}" data-id="${esc(row.id)}" title="${esc(hint)}">
+      ${item === best ? '★ ' : ''}${esc(venueName(row))}${canTrade(row) ? '' : ' ↗'}
+      <small>${size > 0 ? esc(costLabel(fee)) + ' open · ' + esc(costLabel(daily)) + '/day' : 'Enter a size'}</small></button>`;
+  }).join('') + `<span class="muted rec-why">${best ? '★ ' + esc(venueName(best.row)) + (canTrade(best.row) ? '' : ' (external)') : size > 0 ? 'No qualifying venue' : 'Enter a size to compare'} · Estimated opening fee, then daily funding and liquidity. Negative daily cost earns funding.</span>`;
 }
 
 function renderBook() {
@@ -447,7 +534,7 @@ function renderTicket() {
   const pr = $('ppPctR'); pr.value = maxUsd ? Math.min(100, Math.round(usd / maxUsd * 100)) : 0; pr.style.setProperty('--p', pr.value + '%');
   const mm = 1 / (2 * m.maxLeverage), liq = long ? px * (1 - 1 / pp.lev + mm) : px * (1 + 1 / pp.lev - mm);
   // HIP-3 fees: the deployer can scale them (×2 at scale 1); growth-mode markets charge 10% of that
-  const fs = +(m.deployerFeeScale ?? 0), scale = dex ? (fs < 1 ? fs + 1 : fs * 2) * (m.growthMode === 'enabled' ? 0.1 : 1) : 1, rate = pp.fee * scale;
+  const rate = hlRate(m, pp.fee);
   const coins = px ? usd / px : 0, sl = pp.type === 'market' ? slip(coins, long) : 0, fee = usd * (rate + (useBuilder() ? BUILDER_F / 1e5 : 0));
   $('ppSum').innerHTML = `
     <div><dt title="Isolated estimate; cross margin uses your whole balance, so it sits further away">Liquidation price ≈</dt><dd>${usd ? fmtPx(liq) : '—'}</dd></div>
@@ -488,7 +575,7 @@ function renderPoolTicket(r) {
   $('ppCurPos').innerHTML = mine.length ? mine.map(x => `<span class="${x.long ? 'up' : 'dn'}">${x.long ? 'Long' : 'Short'} ${money(x.size)}</span>`).join(' · ') : `0 ${esc(r.n)}`;
   $('ppMaxSz').textContent = account && bal != null ? `max ${money(maxUsd)}` : '';
   const pr = $('ppPctR'); pr.value = maxUsd ? Math.min(100, Math.round(usd / maxUsd * 100)) : 0; pr.style.setProperty('--p', pr.value + '%');
-  const fee = r.v === 'gtrade' ? usd * (p.fee + p.spread) : usd * 0.0006, liq = long ? r.px * (1 - 0.9 / pp.lev) : r.px * (1 + 0.9 / pp.lev);
+  const fee = usd * entryRate(r), liq = long ? r.px * (1 - 0.9 / pp.lev) : r.px * (1 + 0.9 / pp.lev);
   const day = usd * ((long ? r.fl : r.fs) || 0) / 365;
   $('ppSum').innerHTML = `
     <div><dt title="Rough: before fees and funding">Liquidation price ≈</dt><dd>${usd ? fmtPx(liq) : '—'}</dd></div>
@@ -507,18 +594,31 @@ function renderPoolTicket(r) {
 }
 
 function renderExtTicket(r) {
-  const V = VENUES[r.v], long = pp.side === 'long', rec = recommend(sibs(r), long);
+  const V = VENUES[r.v], long = pp.side === 'long', rec = recommend(sibs(r).filter(canTrade), long, +$('ppSz').value, venueFees());
   document.querySelectorAll('#ppSide button').forEach(b => b.classList.toggle('on', b.dataset.v === pp.side));
   $('ppExt').innerHTML = `<b style="color:var(--fg)">${esc(V.name)} is view-only in Vess</b>
     <p class="muted">Live market data and order book from ${esc(V.name)}. Orders there need an account on their app.</p>
     <a class="cta" href="${esc(V.url(r))}" target="_blank" rel="noopener">Trade ${esc(r.n)} on ${esc(V.name)} ↗</a>
-    ${rec ? `<button type="button" class="btn" id="ppExtRec" style="width:100%;margin-top:10px">${long ? 'Long' : 'Short'} ${esc(r.s)} on ${esc(venueName(rec.row))} instead <small class="muted">(${esc(rec.why)})</small></button>` : ''}`;
+    ${rec ? `<button type="button" class="btn" id="ppExtRec">${long ? 'Long' : 'Short'} ${esc(r.s)} on ${esc(venueName(rec.row))}<br><small>${esc(costLabel(rec.fee))} estimated open fee</small></button>` : ''}`;
   if (rec) $('ppExtRec').onclick = () => pickRow(rec.row);
 }
 
 function renderPositions2() {
   const pos = hlPositions(), avail = hlAvail(''), pools = pp.pool.pos, pend = pp.pool.pending;
-  const names = { pos: 'Positions', ord: 'Open orders', hist: 'Trade history' }, counts = { pos: pos.length + pools.length, ord: pp.orders.length + pend.length, hist: null };
+  const failed = pp.sync?.failed || new Set();
+  const delayed = [...failed].filter(key => key.startsWith('positions:')).map(key => key.slice(10) || 'main');
+  const ordersDelayed = [...failed].some(key => key.startsWith('orders:'));
+  const loading = hlDexes().some(d => !pp.dst[d]);
+  const loadingOrders = !pp.sync?.orders[''] || !pp.sync?.orders[curDex()];
+  const notices = [];
+  if (delayed.length) notices.push(`Hyperliquid updates delayed (${delayed.join(', ')}). ${pos.length ? 'Showing last known positions. ' : ''}Retrying…`);
+  if (failed.has('spot')) notices.push('USDC balance delayed. Retrying…');
+  if (ordersDelayed && pp.tab === 'ord') notices.push('Open orders delayed. Retrying…');
+  $('ppSync').hidden = !account || !notices.length;
+  $('ppSync').textContent = notices.join(' ');
+  const names = { pos: 'Positions', ord: 'Open orders', hist: 'Trade history' };
+  const counts = { pos: pos.length + pools.length || (loading || delayed.length ? null : 0),
+    ord: pp.orders.length + pend.length || (loadingOrders || ordersDelayed ? null : 0), hist: null };
   document.querySelectorAll('#ppTabs button').forEach(b => { b.classList.toggle('on', b.dataset.t === pp.tab); b.textContent = names[b.dataset.t] + (counts[b.dataset.t] != null && account ? ` (${counts[b.dataset.t]})` : ''); });
   $('ppEq').textContent = pp.st ? `Hyperliquid equity ${money(hlEquity())} · Available ${money(avail)}${pp.pool.usdc != null ? ` · Arbitrum wallet ${money(pp.pool.usdc)} USDC` : ''}` : '';
   const empty = (t, cta) => `<tr><td colspan="8" class="empty" style="text-align:center"><b style="color:var(--fg)">${t}</b>${cta ? `<br><span class="muted">${cta}</span>` : ''}</td></tr>`;
@@ -538,7 +638,10 @@ function renderPositions2() {
         <td class="r num ${p.pnl >= 0 ? 'up' : 'dn'}">${sgn(p.pnl, money)}<br><small class="muted">before fees</small></td><td class="r num hide-sm hide-md">—</td>
         <td class="r num hide-sm hide-md">${p.col != null ? money(p.col) + (p.colSym && p.colSym !== 'USDC' ? ' ' + p.colSym : '') : '—'}</td>
         <td class="r"><button class="btn btn-sm" data-cl="${i}" ${busy ? 'disabled' : ''}>Close</button></td></tr>`);
-    $('ppRows').innerHTML = !account ? empty('Connect your wallet', 'to see your positions on Hyperliquid, GMX and gTrade.') : !(hlRows.length + poolRows.length) ? empty('No positions open', 'Open a long or short to start trading.') : [...hlRows, ...poolRows].join('');
+    $('ppRows').innerHTML = !account ? empty('Connect your wallet', 'to see your positions on Hyperliquid, GMX and gTrade.')
+      : hlRows.length || poolRows.length ? [...hlRows, ...poolRows].join('')
+      : delayed.length ? empty('Waiting for Hyperliquid…') : loading ? empty('Loading positions…')
+      : empty('No positions open', 'Open a long or short to start trading.');
     document.querySelectorAll('button[data-cp]').forEach(b => b.onclick = () => closePerp(pos[+b.dataset.cp]));
     document.querySelectorAll('button[data-cl]').forEach(b => b.onclick = () => poolClose(pools[+b.dataset.cl]));
   } else if (pp.tab === 'ord') {
@@ -550,7 +653,8 @@ function renderPositions2() {
         <td class="r"><button class="btn btn-sm" data-co="${i}" ${busy || !ready() ? 'disabled' : ''}>Cancel</button></td></tr>`),
       ...pend.map(o => `<tr><td><b>${esc(o.n)}</b> ${vt(o.v)}</td><td><span class="side-tag ${o.long ? 'long' : 'short'}">${o.open ? 'OPEN' : 'CLOSE'} ${o.long ? 'LONG' : 'SHORT'}</span></td>
         <td class="r num">market</td><td class="r num">${money(o.size)}</td><td class="r num hide-sm">${money(o.size)}</td><td class="hide-sm">Waiting for keeper</td><td></td><td></td></tr>`)];
-    $('ppRows').innerHTML = !account ? empty('Connect your wallet', 'to see open orders.') : rows.join('') || empty('No open orders');
+    $('ppRows').innerHTML = !account ? empty('Connect your wallet', 'to see open orders.')
+      : rows.join('') || empty(loadingOrders || ordersDelayed ? 'Loading open orders…' : 'No open orders');
     document.querySelectorAll('button[data-co]').forEach(b => b.onclick = () => cancelOrder(pp.orders[+b.dataset.co]));
   } else {
     $('ppHead').innerHTML = `<tr><th>Time</th><th>Market</th><th>Side</th><th class="r">Price</th><th class="r">Size</th><th class="r hide-sm">Fee</th><th class="r hide-sm">Closed PnL</th><th></th></tr>`;
@@ -565,7 +669,9 @@ function renderPositions2() {
 // ---------- market picker: every venue, grouped by asset, sortable ----------
 const SUBS = { all: 'All', equities: 'Equities', commodities: 'Commodities', indices: 'Indices', fx: 'FX' };
 function pickList() {
-  const P = pp.pick, q = P.q.trim().toUpperCase(), long = pp.side === 'long';
+  const P = pp.pick, query = P.q.trim().toUpperCase(), long = pp.side === 'long';
+  const q = ['SP500', 'S&P500', 'S&P 500'].includes(query) ? 'US500' : query;
+  const size = +$('ppSz').value, fees = venueFees();
   let rows = aggRows();
   if (P.venue !== 'all') rows = rows.filter(r => r.v === P.venue);
   if (P.tab === 'crypto') rows = rows.filter(r => r.c === 'crypto'); else if (P.tab === 'tradfi') rows = rows.filter(r => r.c !== 'crypto'); else if (P.tab === 'fav') rows = rows.filter(r => pp.favs.has(r.s));
@@ -574,9 +680,9 @@ function pickList() {
   let list;
   if (P.venue === 'all') { // one line per asset across venues
     const g = new Map(); for (const r of rows) (g.get(r.s) || g.set(r.s, []).get(r.s)).push(r);
-    list = [...g].map(([s, rs]) => { const deep = rs.reduce((a, b) => depthOf(b, long) > depthOf(a, long) ? b : a), rec = recommend(rs, long);
+    list = [...g].map(([s, rs]) => { const deep = rs.reduce((a, b) => depthOf(b, long) > depthOf(a, long) ? b : a), rec = recommend(rs, long, size, fees);
       const pick = rec?.row || deep, sum = k => rs.some(r => r[k] != null) ? rs.reduce((a, r) => a + (r[k] || 0), 0) : null;
-      return { s, n: deep.n, c: deep.c, rows: rs, row: pick, px: deep.px, ch: (rs.find(r => r.ch != null && r.v === 'hl') || rs.find(r => r.ch != null))?.ch ?? null,
+      return { s, n: deep.n, c: deep.c, rows: rs, row: pick, px: pick.px, ch: pick.ch,
         vol: sum('vol'), oi: sum('oi'), f: long ? pick.fl : pick.fs, lev: Math.max(...rs.map(r => r.lev || 0)) || null, rec }; });
   } else list = rows.map(r => ({ s: r.s, n: r.n, c: r.c, rows: [r], row: r, px: r.px, ch: r.ch, vol: r.vol, oi: r.oi, f: long ? r.fl : r.fs, lev: r.lev }));
   const k = P.sort, d = P.dir, val = x => k === 'name' ? x.s : x[k];
@@ -651,10 +757,16 @@ $('ppBook').onclick = e => { const r = e.target.closest('[data-px]'); if (!r || 
 $('ppMid').onclick = () => { $('ppPx').value = (+midOf(market())).toFixed(dec(market())); renderTicket(); };
 $('ppLev').oninput = e => { pp.lev = +e.target.value; renderTicket(); };
 $('ppLevChip').onclick = () => $('ppLev').focus();
-$('ppSz').oninput = $('ppPx').oninput = $('ppReduce').onchange = () => renderTicket();
+function sizeChanged() {
+  const row = selRow();
+  if (row) renderVenueCosts(row);
+  renderTicket();
+}
+$('ppSz').oninput = sizeChanged;
+$('ppPx').oninput = $('ppReduce').onchange = () => renderTicket();
 const maxNow = () => isPool(selRow()) ? (pp.pool.usdc || 0) : hlAvail();
-$('ppPctR').oninput = e => { $('ppSz').value = Math.floor(maxNow() * pp.lev * +e.target.value / 100); renderTicket(); };
-document.querySelectorAll('#ppPct button').forEach(b => b.onclick = () => { $('ppSz').value = Math.floor(maxNow() * pp.lev * +b.dataset.p / 100); renderTicket(); });
+$('ppPctR').oninput = e => { $('ppSz').value = Math.floor(maxNow() * pp.lev * +e.target.value / 100); sizeChanged(); };
+document.querySelectorAll('#ppPct button').forEach(b => b.onclick = () => { $('ppSz').value = Math.floor(maxNow() * pp.lev * +b.dataset.p / 100); sizeChanged(); });
 $('ppAddFunds').onclick = () => {
   const r = selRow();
   if (isHl(r)) openFunding(Funding.hyper(), $('ppDepAmt').value);

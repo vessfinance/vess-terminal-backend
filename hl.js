@@ -92,12 +92,13 @@ const pxWire = (px, szDecimals) => wire(Number.isInteger(px) ? px : +(+(+px).toP
 const szWire = (sz, szDecimals) => wire(Math.floor(sz * 10 ** szDecimals + 1e-9) / 10 ** szDecimals);
 
 // ---------- REST ----------
-async function post(path, body) {
-  const r = await fetch(HL.api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function post(path, body, signal) {
+  const r = await fetch(HL.api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (path === '/info' && !r.ok) throw new Error(`Hyperliquid data unavailable (HTTP ${r.status})`);
   const t = await r.text(); let j; try { j = JSON.parse(t); } catch { throw new Error(`Hyperliquid ${r.status}: ${t.slice(0, 160)}`); }
   return j;
 }
-const info = body => post('/info', body);
+const info = (body, signal) => post('/info', body, signal);
 // exchange: throws with Hyperliquid's own message on any rejection, including per-order errors
 async function exchange(action, nonce, signature) {
   const j = await post('/exchange', { action, nonce, signature, vaultAddress: null });

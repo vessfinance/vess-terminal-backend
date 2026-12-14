@@ -7,7 +7,7 @@ const optDayLabel = day => new Date(day).toLocaleDateString('en-GB', { day: 'num
 const optPx = x => x == null ? '—' : Number(x).toLocaleString('en-US', { maximumFractionDigits: Math.abs(x) >= 100 ? 2 : 6 });
 const optRows = () => (op.chains.get(op.u)?.rows || []).filter(r => r.exp * 1000 > Date.now());
 const optIndexPx = () => optRows().find(r => r.idx)?.idx;
-const ladderOpen = () => document.body.dataset.view === 'options' && location.hash === '#options/ladder';
+const ladderOpen = () => document.body.dataset.view === 'options' && ['#options', '#options/ladder'].includes(location.hash);
 const ryskType = () => location.hash === '#options/puts' ? 'put' : 'call';
 
 async function marketJson(url) {
@@ -62,7 +62,7 @@ function renderRysk() {
     const assigned = put ? `Buy ${asset} at ${strike}, even if its market price is lower.` : `Sell ${asset} at ${strike}, giving up gains above that price.`;
     const min = ryskUnits(selected.minTradeSize, 18), max = ryskUnits(selected.maxTradeSize, 18);
     $('ryskSummary').innerHTML = `<div class="ticket-body">
-      <div class="op-title"><b>${put ? 'Cash-secured put' : 'Covered call'}</b><span class="muted">Rysk</span></div>
+      <div class="op-title"><b>${put ? 'Cash-secured put' : 'Covered call'}</b><small class="muted"><i>Powered by Rysk</i></small></div>
       <p>${asset} · ${strike} strike · ${esc(chainLabel(selected.chainId))}</p>
       <div class="field"><label for="ryskSize">Option size <span>Step ${min} · Max ${max}</span></label>
         <div class="box"><input id="ryskSize" inputmode="decimal" autocomplete="off" maxlength="40" placeholder="${min}">
@@ -401,7 +401,7 @@ function renderOptions() {
   $('ryskView').hidden = ladder;
   $('deriveView').hidden = !ladder;
   for (const link of $('opNav').querySelectorAll('a')) {
-    if (link.hash === location.hash) link.setAttribute('aria-current', 'page');
+    if (link.hash === (ladder ? '#options/ladder' : location.hash)) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   if (ladder) {

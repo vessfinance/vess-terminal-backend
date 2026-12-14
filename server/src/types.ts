@@ -92,6 +92,10 @@ export interface PerpRow {
   vol: number | null;           // 24h volume, USD
   oi: number | null;            // open interest, USD
   fl: number | null; fs: number | null;
+  takerFee?: number | null; // fraction of notional, when published
+  minQuote?: number;
+  deployerFeeScale?: string;
+  growthMode?: string;
   lev: number | null;           // max leverage
   dex?: string;                 // Hyperliquid: HIP-3 dex ('' = main)
   a?: number;                   // Hyperliquid asset id

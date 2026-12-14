@@ -202,6 +202,10 @@ function renderWalletIdentity(owner) {
   $('hWallet').classList.toggle('on', !!owner);
   $('hWallet').replaceChildren(document.createElement('i'), label || 'No wallet');
   $('hWallet').title = owner || '';
+  $('homeView').classList.toggle('has-wallet', !!owner);
+  $('activity').hidden = $('hIdeas').hidden = $('hNote').hidden = true;
+  $('log').replaceChildren();
+  $('hMatches').replaceChildren();
   $('hWelcome').hidden = !!owner;
   $('hPortfolio').hidden = !owner;
   $('hRefresh').hidden = !owner;
@@ -228,9 +232,9 @@ function setWalletAccount(owner) {
   if (typeof ptS !== 'undefined') { ptS.positions = []; ptS.wallet = []; }
   if (typeof fx !== 'undefined') { fx.positions = []; fx.posFor = null; fx.posBusy = false; }
   if (typeof op !== 'undefined') { op.pos = []; op.posFor = null; }
-  if (typeof pp !== 'undefined') Object.assign(pp, { st: null, dst: {}, orders: [], fills: [], userFor: null, agentOk: false, approved: 0,
+  if (typeof pp !== 'undefined') Object.assign(pp, { sync: null, st: null, dst: {}, orders: [], fills: [], userFor: null, agentOk: false, approved: 0,
     levSet: {}, unified: false, spotUsdc: 0, fee: 0.00045, pool: { pos: [], pending: [], at: 0, usdc: null } });
-  if (typeof sw !== 'undefined') sw.bal = {};
+  window.resetSwapWallet?.();
   // A failed transfer restore or market renderer must not block the other views.
   for (const refresh of [window.renderHome, window.restoreFunding, window.restoreWithdrawal, renderPositions,
     window.renderDeposits, window.renderSwap, window.renderOptions, window.renderFixed, window.renderPT, window.renderPerps]) {

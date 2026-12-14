@@ -68,9 +68,15 @@ describe('browser wallet selection', () => {
     expect(w.loadPositions).toHaveBeenCalledOnce();
 
     w.$('hBalances').textContent = '99 USDC';
+    w.$('log').textContent = 'Swap USDC';
+    w.$('activity').hidden = false;
+    w.$('hIdeas').hidden = false;
     w.first.listeners.get('accountsChanged')([b]);
     expect(w.$('hWallet').textContent).toBe('0x2222…2222');
     expect(w.$('hBalances').textContent).toBe('');
+    expect(w.$('log').textContent).toBe('');
+    expect(w.$('activity').hidden).toBe(true);
+    expect(w.$('hIdeas').hidden).toBe(true);
     await w.disconnect();
     expect(w.$('hWallet').textContent).toBe('No wallet');
     expect(w.$('hWelcome').hidden).toBe(false);

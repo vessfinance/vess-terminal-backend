@@ -24,7 +24,7 @@ export function catOfGroup(g: string): PerpCategory {
 }
 
 /** Category for a crypto-native venue: gTrade's label if it has one, else commodities list, else crypto. */
-export const cryptoVenueCat = (s: string, cats: Categories): PerpCategory => cats[s] ?? (COMMOD.has(s) ? 'commodities' : 'crypto');
+export const cryptoVenueCat = (s: string, cats: Categories): PerpCategory => s === 'US500' ? 'indices' : cats[s] ?? (COMMOD.has(s) ? 'commodities' : 'crypto');
 
 /** Category for a Hyperliquid HIP-3 (builder) dex: those list TradFi, so unknown names default to equities. */
 export const tradfiCat = (s: string, cats: Categories): PerpCategory => cats[s] ?? (COMMOD.has(s) ? 'commodities' : INDEX.has(s) ? 'indices' : 'equities');

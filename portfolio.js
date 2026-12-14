@@ -306,5 +306,44 @@ const Portfolio = (() => {
     return rows.sort((a, b) => (b.usd == null ? -1 : Math.abs(b.usd)) - (a.usd == null ? -1 : Math.abs(a.usd)));
   }
 
-  return { timeout, derive, hyper, pools, discover, wallet, merge, priceMissing, breakdown, earlyBalances, icon };
+  // Compare only like-for-like variable positions. A shared collateral balance
+  // cannot be attributed to either loan independently.
+  function comparisons(items, markets, eligibleDeposit) {
+    const token = (a, b) => a?.address && b?.address && same(a.address, b.address);
+    const ideas = [];
+    for (const x of items) {
+      const loan = x.kind === 'loan';
+      if (!loan && x.kind !== 'deposit') continue;
+      const amount = loan ? x.debt : x.supplied;
+      if (!(amount > 0) || (loan && !(x.supplied > 0))) continue;
+      if (x.colKey && items.some(other => other !== x && other.colKey === x.colKey)) continue;
+      const rows = (loan ? markets.rates : markets.lend) || [];
+      const group = rows.filter(r => r.chainId === x.r.chainId && token(r.asset, x.r.asset)
+        && (loan ? token(r.collateral, x.r.collateral) : r.tx.kind === x.r.tx.kind));
+      // Scans can outlive a rates refresh. Match the original pool/vault against the current feed.
+      const current = group.find(r => r.protocol === x.r.protocol && r.market === x.r.market
+        && r.tx.pool === x.r.tx.pool && r.tx.vault === x.r.tx.vault);
+      if (!(current?.liquidityUsd > 0) || !Number.isFinite(current.apy)) continue;
+      let best;
+      for (const r of group) {
+        if (r.protocol === current.protocol || !Number.isFinite(r.apy)) continue;
+        if (!(r.liquidityUsd >= Math.max(amount, current.liquidityUsd / 2) && r.liquidityUsd <= current.liquidityUsd * 2)) continue;
+        let saving;
+        if (loan) {
+          if (!(r.apy < current.apy && r.lt >= current.lt && r.lt - current.lt <= 0.050001
+            && Math.abs(r.ltv - current.ltv) <= 0.050001 && amount < x.supplied * Math.min(r.ltv, r.lt))) continue;
+          saving = amount * (current.apy - r.apy) + x.supplied * (r.colApy - current.colApy);
+        } else {
+          if (!eligibleDeposit(r, amount)) continue;
+          saving = amount * (r.apy - current.apy);
+        }
+        if (Number.isFinite(saving) && saving >= 0.01 && (!best || saving > best.saving))
+          best = { loan, amount, col: x.col, current, target: r, saving };
+      }
+      if (best) ideas.push(best);
+    }
+    return ideas.sort((a, b) => b.saving - a.saving);
+  }
+
+  return { timeout, derive, hyper, pools, discover, wallet, merge, priceMissing, breakdown, earlyBalances, icon, comparisons };
 })();

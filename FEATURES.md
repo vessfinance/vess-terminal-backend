@@ -18,11 +18,14 @@ One page, no backend custody: every action is signed by the user's own wallet.
 - Rysk, GMX and gTrade let you move available wallet tokens. This leaves open positions and locked collateral untouched.
 
 ## Home
+- Use the sidebar toggle to expand or collapse navigation. Vess remembers the choice across screens and reloads. Phones use a drawer.
 - **Money map**: type an amount (USDC / USDT / ETH) → see the best move, with live branches for Lend, Borrow, 2× Leverage and Perps; click any market to jump there prefilled.
 - **Portfolio** combines wallet tokens, exchange equity and supplied assets, less debt. View all balances together, filter by network or select **Exchanges only**. Unpriced tokens stay visible. Missing reads are flagged.
-- **Token breakdown** opens on the Wallet tab in Portfolio and below “Where should your money go?” on Home after connecting. Search by symbol, network or contract. All holdings includes credit and exchange balances, with debts shown as negative amounts.
+- **Token breakdown** opens on the Wallet tab below “Where should your money go?” on Home after connecting. Search by symbol, network or contract. All holdings includes credit and exchange balances, with debts shown as negative amounts.
 - **Wallet** scans native balances and selected ERC-20 contracts on 16 networks, plus tokens discovered through Routescan. The list includes small balances and tokens outside Vess credit markets.
 - **Exchanges** includes Derive subaccounts, Hyperliquid spot balances, vaults and supported perps, plus estimated GMX and gTrade positions with supported collateral. Locked Rysk options and unsupported protocols are outside this estimate.
+- **Compare your rates** compares variable loans and deposits across protocols using the same network and token contracts. Alternatives must have enough available liquidity for the position and between half and twice the current market’s liquidity. Loans must use the same collateral, stay within five percentage points of both loan limits and have an equal or higher liquidation threshold. Estimates include changes to collateral earnings. Shared collateral loans are excluded. Deposits require the same market type and sufficient cap space. Gas and switching costs are excluded. Similar parameters do not guarantee equivalent risks.
+- **Activity** shows confirmed transactions submitted through Vess’s shared transaction flow during this wallet session. It clears on account change, disconnect or reload.
 - **Credit** includes Lend, Borrow, PT Loop, Leverage and Fixed Rates. Manage supported positions directly from Home.
 
 ## Borrow
@@ -52,7 +55,7 @@ One page, no backend custody: every action is signed by the user's own wallet.
 
 ## Perps (aggregator: 6 venues)
 - **One market picker for every on-chain perp**: Hyperliquid (incl. its HIP-3 TradFi dexes: stocks, gold, indices), GMX, gTrade, Lighter, Aster, dYdX (~1,400 markets, ~700 assets). Search, Crypto / TradFi (Equities, Commodities, Indices, FX), favourites, filter by venue, sort by price, 24h change, volume, open interest or yearly funding; keyboard (`/`, ↑↓, Enter, Esc).
-- **Recommended venue per asset**, for your side (long/short): the cheapest to hold among venues with deep liquidity. A venue strip shows every venue's funding for that asset; one click switches.
+- **Venue comparison** filters by minimum order size and side-specific GMX capacity. For other venues, order size must fit within 1% of open interest plus daily volume. This is a liquidity estimate. Qualifying venues are ranked by estimated taker fee, then daily holding cost for the selected side, then liquidity. Fees include gTrade spread and applicable Hyperliquid account, deployer and builder adjustments. Lighter uses the public market fee. Markets missing fee or funding data remain visible without a recommendation. Gas, keeper fees and price impact are excluded.
 - **Layout follows the venue**: order-book venues show a live book (Hyperliquid, Lighter, Aster, dYdX); pool venues (GMX, gTrade) show the pool: long/short skew, funding + borrow per side, room left, fees.
 - **Trade in-app on Hyperliquid, GMX and gTrade** (Lighter, Aster, dYdX: live data + "Trade on …" link). Positions and open orders from all three in one table, with Close.
 - Hyperliquid: candles, live book and trades, market/limit, reduce-only, trade history; one-time setup (trading key that can't withdraw); Vess **builder code** (0.01%) once the builder wallet holds ≥100 USDC; direct Arbitrum and cross-chain funding; HIP-3 margin moves between dexes with one free signature.
@@ -60,15 +63,15 @@ One page, no backend custody: every action is signed by the user's own wallet.
 
 ## Options
 
+- **Traditional Ladder on Derive**. Options opens here by default. View calls and puts by strike and expiry, inspect a live quote, and submit limit orders with optional IOC. Includes wallet-authorized trading sessions, USDC deposits from supported EVM networks, position tracking and closing.
 - **Covered Calls and Cash-Secured Puts on Rysk**. Choose a network, asset, settlement currency, expiry, strike and size. Preview live premiums and fees without connecting or funding a wallet. To trade, connect your wallet, approve collateral if needed, sign the quote and track settlement in Vess.
-- **Traditional Ladder on Derive**. View calls and puts by strike and expiry, inspect a live quote, and submit limit orders with optional IOC. Includes wallet-authorized trading sessions, USDC deposits from supported EVM networks, position tracking and closing.
 
 ## Swap & Bridge
 - Any token → any token across **59 EVM chains**, best route over DEXs and bridges (LI.FI); one confirmation, bridge tracked until it arrives.
 
 ## Everywhere
 - **One-click batching** (EIP-5792) on wallets that support it; step-by-step fallback otherwise.
-- Dark flame UI, sidebar navigation, works on phones.
+- Dark theme with sage accents, a collapsible desktop sidebar and a mobile menu.
 - Local testing on an anvil fork with fake money (`?fork`). Fixed Rate needs a mainnet-exact fork: `anvil --fork-url … --chain-id 1 --hardfork osaka`.
 
 ## Not yet

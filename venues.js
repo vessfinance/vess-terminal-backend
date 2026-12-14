@@ -13,29 +13,53 @@ const VENUES = {
 const venueName = r => r.v === 'hl' && r.dex ? `Hyperliquid · ${r.dex}` : VENUES[r.v].name;
 
 // ---------- recommendation ----------
-// Among venues Vess can trade on: drop the thin ones (under 15% of the deepest), then take the cheapest to hold for this side.
-// Depth = open interest + 24h volume for books; pools have no volume feed, so OI + the pool's free liquidity on that side.
-function depthOf(r, long) { return (r.oi || 0) + (r.vol || 0) + (r.pool ? (long ? r.pool.liqL : r.pool.liqS) || 0 : 0); }
-function recommend(rows, long) {
-  const t = rows.filter(r => VENUES[r.v].trade); if (!t.length) return null;
-  const max = Math.max(...t.map(r => depthOf(r, long))), cost = r => (long ? r.fl : r.fs) ?? 0;
-  const ok = t.filter(r => depthOf(r, long) >= max * 0.15).sort((a, b) => cost(a) - cost(b));
-  const best = ok[0], deepest = t.reduce((a, b) => depthOf(b, long) > depthOf(a, long) ? b : a);
-  const why = t.length === 1 ? 'only venue Vess trades it on' : best === deepest ? `deepest market${ok.length > 1 ? ' and cheapest to hold' : ''}` : `cheapest ${long ? 'long' : 'short'} funding with deep liquidity`;
-  return { row: best, why };
+// OI and volume are an activity proxy, not executable order-book quotes.
+// GMX publishes actual available capacity by side.
+function depthOf(r, long) {
+  if (r.v === 'gmx') return (long ? r.pool?.liqL : r.pool?.liqS) ?? 0;
+  return (r.oi || 0) + (r.vol || 0);
+}
+function hlRate(m, base) {
+  const scale = Number(m.deployerFeeScale ?? 0);
+  return m.dex ? base * (scale < 1 ? scale + 1 : scale * 2) * (m.growthMode === 'enabled' ? 0.1 : 1) : base;
+}
+function entryRate(row, fees = {}) {
+  if (row.v === 'hl') return hlRate(row, fees.hl ?? 0.00045) + (fees.builder || 0);
+  if (row.v === 'gmx') return 0.0006; // upper estimate, as in the order ticket
+  if (row.v === 'gtrade') return row.pool?.fee + row.pool?.spread;
+  return row.takerFee;
+}
+function rankVenues(rows, long, size, fees) {
+  return rows.map(row => {
+    const rate = entryRate(row, fees), funding = long ? row.fl : row.fs, depth = depthOf(row, long);
+    const fee = Number.isFinite(rate) && rate >= 0 ? rate * size : null;
+    const daily = Number.isFinite(funding) ? funding * size / 365 : null;
+    const minimum = row.pool?.minPos ?? row.minQuote ?? (row.v === 'hl' ? 10 : 0);
+    // For books and gTrade, only shortlist sizes up to 1% of OI + daily volume.
+    const limit = row.v === 'gmx' ? depth : depth * 0.01;
+    const reason = !(size > 0) ? 'Enter a size' : size < minimum ? 'Below minimum' :
+      size > limit ? (row.v === 'gmx' ? 'Insufficient pool capacity' : 'Low market activity for size') :
+      fee == null ? 'Fee unavailable' : daily == null ? 'Funding unavailable' : '';
+    return { row, fee, daily, depth, reason };
+  }).sort((a, b) => Number(!!a.reason) - Number(!!b.reason)
+    || (a.fee ?? Infinity) - (b.fee ?? Infinity)
+    || (a.daily ?? Infinity) - (b.daily ?? Infinity) || b.depth - a.depth);
+}
+function recommend(rows, long, size, fees) {
+  const first = rankVenues(rows, long, size, fees)[0];
+  return first && !first.reason ? first : null;
 }
 
 if (typeof module !== 'undefined' && require.main === module) {
   const assert = require('assert');
-  const rows = [{ v: 'hl', oi: 2e9, vol: 1e9, fl: 0.11, fs: -0.11 }, { v: 'gmx', oi: 1.5e7, fl: 0.22, fs: -0.2, pool: { liqL: 6e7, liqS: 6e7 } },
-    { v: 'gtrade', oi: 5e5, fl: 0.05, fs: -0.3, pool: { liqL: 0, liqS: 0 } }, { v: 'lighter', oi: 3e8, vol: 8e8, fl: -0.5, fs: 0.5 }];
-  const l = recommend(rows, true), s = recommend(rows, false);
-  assert.equal(l.row.v, 'hl', 'thin gTrade and link-only Lighter skipped'); assert.equal(s.row.v, 'hl');
-  rows[1].oi = 2e9; assert.equal(recommend(rows, false).row.v, 'gmx', 'deep enough GMX wins shorts (earns 20%)');
-  assert.equal(recommend([rows[3]], true), null, 'nothing tradable → no pick');
+  const rows = [{ v: 'hl', oi: 2e9, fl: -0.05, fs: 0.05 },
+    { v: 'lighter', oi: 1e6, takerFee: 0, fl: 0.04, fs: -0.04 }];
+  assert.equal(recommend(rows, true, 5000).row.v, 'lighter');
+  assert.equal(recommend(rows, true, 50000).row.v, 'hl');
+  assert.equal(recommend(rows, false, 0), null);
   console.log('recommendation self-check ok');
 }
-if (typeof window === 'undefined') { if (typeof module !== 'undefined') module.exports = { recommend, VENUES }; }
+if (typeof window === 'undefined') { if (typeof module !== 'undefined') module.exports = { recommend, rankVenues, VENUES }; }
 else {
 
 // ---------- shared Arbitrum plumbing ----------

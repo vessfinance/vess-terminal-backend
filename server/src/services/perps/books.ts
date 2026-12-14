@@ -3,7 +3,8 @@ import type { PerpRow } from '../../types.js';
 import { type Categories, cryptoVenueCat, getJson, HOURS_PER_YEAR, norm } from './common.js';
 
 const LIGHTER = 'https://mainnet.zklighter.elliot.ai/api/v1';
-interface LMarket { symbol: string; market_id: number; market_type: string; status: string; market_config?: { hidden?: boolean }; last_trade_price: number; daily_price_change: number; daily_quote_token_volume: number; open_interest_usd: string; min_initial_margin_fraction: number }
+interface LMarket { symbol: string; market_id: number; market_type: string; status: string; market_config?: { hidden?: boolean }; last_trade_price: number; daily_price_change: number; daily_quote_token_volume: number; open_interest_usd: string; min_initial_margin_fraction: number;
+  taker_fee?: string; is_taker_fee_enabled?: boolean; min_quote_amount?: string }
 
 export async function lighter(cats: Categories): Promise<PerpRow[]> {
   const [{ order_book_details: m }, { funding_rates: f }] = await Promise.all([
@@ -12,9 +13,11 @@ export async function lighter(cats: Categories): Promise<PerpRow[]> {
   ]);
   const per8h = new Map(f.filter(x => x.exchange === 'lighter').map(x => [x.market_id, x.rate])); // normalized to 8 h
   return m.filter(x => x.market_type === 'perp' && x.status === 'active' && !x.market_config?.hidden).map(x => {
-    const s = norm(x.symbol), r = (per8h.get(x.market_id) ?? 0) * 3 * 365;
+    const s = norm(x.symbol), rate = per8h.get(x.market_id), r = rate == null ? null : rate * 3 * 365;
     return { v: 'lighter', id: x.market_id, s, n: x.symbol, c: cryptoVenueCat(s, cats), px: +x.last_trade_price, ch: +x.daily_price_change / 100,
-      vol: +x.daily_quote_token_volume, oi: +x.open_interest_usd, fl: r, fs: -r, lev: Math.round(1e4 / +x.min_initial_margin_fraction) };
+      takerFee: x.is_taker_fee_enabled === false ? 0 : x.taker_fee ? Number(x.taker_fee) / 100 : null,
+      minQuote: Number(x.min_quote_amount) || undefined,
+      vol: +x.daily_quote_token_volume, oi: +x.open_interest_usd, fl: r, fs: r === null ? null : -r, lev: Math.round(1e4 / +x.min_initial_margin_fraction) };
   });
 }
 
