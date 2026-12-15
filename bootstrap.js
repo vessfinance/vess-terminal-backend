@@ -57,7 +57,7 @@ renderPositions();
 load();
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && load());
 
-setTimeout(() => Wallets.resume(), 300);
+void Wallets.resume();
 for (const group of [$('hTabs'), $('mSeg')]) {
   for (const b of group.querySelectorAll('button')) b.tabIndex = b.classList.contains('on') ? 0 : -1;
   group.addEventListener('keydown', (event) => {

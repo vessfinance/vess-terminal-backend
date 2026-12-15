@@ -2,6 +2,7 @@
 const Wallets = (() => {
   const announced = new Map(), dialog = $('walletDialog');
   let session = null, pending = null, version = 0, page = 'wallets';
+  let stopRestore;
 
   function legacyName(p) {
     if (p.isRabby) return 'Rabby Wallet';
@@ -78,6 +79,7 @@ const Wallets = (() => {
   }
   function open() {
     if (pending) return pending.promise;
+    stopRestore?.();
     let resolve;
     const promise = new Promise(done => { resolve = done; });
     pending = { promise, resolve };
@@ -168,32 +170,81 @@ const Wallets = (() => {
     };
     for (const [event, listener] of Object.entries(current.handlers)) provider.on?.(event, listener);
   }
-  function remember(provider,owner) {
+  // Announcement UUIDs and the default injected provider can change on reload.
+  function walletKey(provider) {
+    const entry = [...announced.values()].find(x => x.provider === provider);
+    if (entry?.rdns) return 'rdns:' + entry.rdns;
+    return entry ? 'name:' + entry.name : 'legacy:' + legacyName(provider);
+  }
+  function remember(provider, owner) {
     try {
       sessionStorage.removeItem('vess-wallet');
-      const entry=[...announced.values()].find(x=>x.provider===provider);
-      if(owner && entry?.rdns && $('rememberWallet').checked)
-        sessionStorage.setItem('vess-wallet',JSON.stringify({rdns:entry.rdns,owner}));
+      if (owner && $('rememberWallet').checked) {
+        sessionStorage.setItem('vess-wallet', JSON.stringify({ key: walletKey(provider), owner }));
+      }
     } catch { /* Storage is optional. */ }
   }
-  async function resume() {
-    const revision=version;
+  function resume() {
+    if (FORK || pending || session || account || stopRestore) return;
+    let saved;
     try {
-      const saved=JSON.parse(sessionStorage.getItem('vess-wallet'));
-      if(!saved||FORK||pending||session||account) return;
-      const matches=[...announced.values()].filter(x=>x.rdns===saved.rdns);
-      if(matches.length!==1) return;
-      const provider=matches[0].provider;
-      const accounts=addresses(await provider.request({method:'eth_accounts'}));
-      if(revision!==version||pending||session||account||!accounts.includes(saved.owner)) return;
-      $('rememberWallet').checked=true;
-      bind(provider,accounts);
-      setWalletAccount(saved.owner);
-    } catch { /* No implicit permission request. */ }
+      saved = JSON.parse(sessionStorage.getItem('vess-wallet'));
+    } catch { return; }
+    if (!saved || !ethers.isAddress(saved.owner)) return;
+    const owner = ethers.getAddress(saved.owner);
+    const key = saved.key || (saved.rdns && 'rdns:' + saved.rdns);
+    if (!key) return;
+    const match = () => {
+      const matches = providers().filter(([provider]) => walletKey(provider) === key);
+      return matches.length === 1 ? matches[0][0] : null;
+    };
+
+    // Some extensions inject late or briefly return an empty list while starting.
+    const delays = [250, 750, 1500, 3000];
+    let timer, candidate, attempt = 0, stopped = false;
+    function stop() {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener('eip6963:announceProvider', onInjection);
+      window.removeEventListener('ethereum#initialized', onInjection);
+      stopRestore = null;
+    }
+    function onInjection() {
+      if (!candidate && match()) {
+        clearTimeout(timer);
+        void retry();
+      }
+    }
+    async function retry() {
+      if (stopped) return;
+      const provider = match();
+      if (provider) {
+        if (!candidate) attempt = 0;
+        candidate = provider;
+        let accounts = [];
+        try {
+          accounts = addresses(await provider.request({ method: 'eth_accounts' }));
+        } catch { /* The provider may still be initializing. Never request permission here. */ }
+        if (stopped || match() !== provider) return;
+        if (accounts.includes(owner)) {
+          stop();
+          $('rememberWallet').checked = true;
+          bind(provider, accounts);
+          setWalletAccount(owner);
+          return;
+        }
+      }
+      if (attempt < delays.length) timer = setTimeout(retry, delays[attempt++]);
+      else if (candidate) stop();
+    }
+    stopRestore = stop;
+    window.addEventListener('eip6963:announceProvider', onInjection);
+    window.addEventListener('ethereum#initialized', onInjection);
+    return retry();
   }
   function clear() {
+    stopRestore?.();
     remember(null,null);
-    $('rememberWallet').checked=false;
     const provider = unbind();
     setWalletAccount(null);
     return provider;

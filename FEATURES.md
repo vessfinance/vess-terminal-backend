@@ -4,7 +4,7 @@ One page, no backend custody: your wallet signs transactions and can authorize s
 
 ## Browser wallets
 - **Connect wallet** lists extensions that share a provider with this page. Choose a wallet and, if it already shares accounts, choose an address. **Choose another account** opens the wallet's permission picker where supported.
-- Choose **Disconnect** to reset the session. Reconnecting opens the wallet list again. Announced wallets can opt in to reconnect on reload in the current tab if the address is still authorized. On phones, open Vess in a wallet’s in-app browser. WalletConnect is unavailable.
+- Reloading the current tab reconnects the same wallet and account if still authorized. Uncheck **Reconnect this wallet on reload in this tab** when connecting to opt out. **Disconnect** forgets the selection so you can choose from all installed wallets again. On phones, open Vess in a wallet’s in-app browser. WalletConnect is unavailable.
 - Hyperliquid and Derive trading keys expire within seven days. Reloading, changing accounts or disconnecting clears local secrets. Use **Revoke** to request venue-side removal or expiry with your wallet. Review open orders separately.
 - The transaction code has not been independently audited. Vess checks supported contracts, quote terms and wallet identity. Review every signature. Wallets with atomic batching can confirm grouped calls once. Other wallets confirm individual steps.
 - Home aggregates supported networks. My loans, deposits and PT controls show the wallet’s selected network. Use Refresh for an updated portfolio.

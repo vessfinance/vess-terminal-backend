@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const source = readFileSync(new URL('../../wallet.js', import.meta.url), 'utf8');
+const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const a = '0x' + '11'.repeat(20), b = '0x' + '22'.repeat(20), c = '0x' + '33'.repeat(20);
 
 function provider(users: string[]) {
@@ -16,7 +17,7 @@ function provider(users: string[]) {
   };
 }
 
-function boot(legacy = false) {
+function boot(legacy = false, storage = new Map<string, string>()) {
   const first = provider([a]), second = provider([b, c]);
   const nodes = new Map();
   const choices: { textContent: string; onclick: () => Promise<void> }[] = [];
@@ -29,6 +30,11 @@ function boot(legacy = false) {
       } });
     return nodes.get(id);
   }
+  $('rememberWallet').checked = /id="rememberWallet"[^>]*\bchecked\b/.test(html);
+  const sessionStorage = {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: storage.set.bind(storage), removeItem: storage.delete.bind(storage),
+  };
   const window = Object.assign(new EventTarget(), { ethereum: legacy ?
     { providers: [Object.assign(first, { isMetaMask: true }), Object.assign(second, { isRabby: true })] } : first });
   if (!legacy) window.addEventListener('eip6963:requestProvider', () => {
@@ -38,7 +44,8 @@ function boot(legacy = false) {
   });
   const errors = vi.fn(), loadPositions = vi.fn();
   const ui = runInNewContext('let account = null, walletChainId = null, positions = [];\n' + source +
-    '\n({connect,disconnect,walletProvider,signer,owner:()=>account})', {
+    '\n({connect,disconnect,walletProvider,signer,resume:Wallets.resume,owner:()=>account})', {
+    sessionStorage, setTimeout, clearTimeout,
     features:window, window, $, Event, document: { createElement: () => ({}), body: { dataset: { view: 'portfolio' } } },
     FORK: 0, log: vi.fn(), console: { error: errors }, renderPositions: vi.fn(), loadPositions,
     same: (x: string, y: string) => x === y, ethers: { getAddress: String, isAddress: Boolean,
@@ -47,6 +54,77 @@ function boot(legacy = false) {
   return { ...ui, first, second, window, $, errors, loadPositions, labels: () => choices.map(x => x.textContent),
     click: (label: string) => choices.find(x => x.textContent === label)!.onclick(), cancel: () => $('walletCancel').onclick() };
 }
+
+describe('wallet reload', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([false, true])('restores the chosen account until explicit disconnect (legacy %s)', async legacy => {
+    const storage = new Map<string, string>();
+    const w = boot(legacy, storage);
+    const connected = w.connect();
+    await w.click(legacy ? 'Rabby Wallet' : 'Second');
+    await w.click(c);
+    await connected;
+
+    const reload = boot(legacy, storage);
+    await reload.resume();
+    expect(reload.owner()).toBe(c);
+    expect(reload.walletProvider()).toBe(reload.second);
+    expect(reload.first.request).not.toHaveBeenCalled();
+    expect(reload.second.request.mock.calls).toEqual([[{ method: 'eth_accounts' }]]);
+    expect(reload.loadPositions).toHaveBeenCalledOnce();
+    await reload.disconnect();
+    const next = boot(legacy, storage);
+    await next.resume();
+    expect(next.owner()).toBeNull();
+    expect(next.second.request).not.toHaveBeenCalled();
+    next.connect();
+    expect(next.labels()).toEqual(legacy ? ['MetaMask', 'Rabby Wallet'] : ['First', 'Second']);
+  });
+
+  it('handles a late announcement and an initially locked account without asking for access', async () => {
+    vi.useFakeTimers();
+    const w = boot(false, new Map([['vess-wallet', JSON.stringify({ rdns: 'test.late', owner: c })]]));
+    await w.resume();
+    await vi.advanceTimersByTimeAsync(6000);
+    const late = provider([c]);
+    late.request.mockResolvedValueOnce([]);
+    w.window.dispatchEvent(new CustomEvent('eip6963:announceProvider', {
+      detail: { provider: late, info: { name: 'Late', uuid: 'new', rdns: 'test.late' } },
+    }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(w.owner()).toBe(c);
+    expect(w.walletProvider()).toBe(late);
+    expect(late.request.mock.calls).toEqual([[{ method: 'eth_accounts' }], [{ method: 'eth_accounts' }]]);
+  });
+
+  it('does not substitute another account or request new permissions', async () => {
+    vi.useFakeTimers();
+    const w = boot(false, new Map([['vess-wallet', JSON.stringify({ key: 'name:Second', owner: a })]]));
+    await w.resume();
+    await vi.runAllTimersAsync();
+    expect(w.owner()).toBeNull();
+    expect(w.first.request).not.toHaveBeenCalled();
+    expect(w.second.request.mock.calls.every(([call]: [{ method: string }]) => call.method === 'eth_accounts')).toBe(true);
+  });
+
+  it('respects opting out and ignores a restore that finishes after a manual connection', async () => {
+    const storage = new Map([['vess-wallet', JSON.stringify({ key: 'name:Second', owner: c })]]);
+    const w = boot(false, storage);
+    let resolve!: (users: string[]) => void;
+    w.second.request.mockReturnValueOnce(new Promise<string[]>(r => { resolve = r; }));
+    const restoring = w.resume();
+    const connected = w.connect();
+    w.$('rememberWallet').checked = false;
+    await w.click('First');
+    await w.click(a);
+    await connected;
+    resolve([c]);
+    await restoring;
+    expect(w.owner()).toBe(a);
+    expect(storage.has('vess-wallet')).toBe(false);
+  });
+});
 
 describe('browser wallet selection', () => {
   it('keeps Portfolio in sync through account changes even if restoring a transfer fails', async () => {
