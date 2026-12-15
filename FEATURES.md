@@ -1,10 +1,14 @@
 # Vess — features
 
-One page, no backend custody: every action is signed by the user's own wallet.
+One page, no backend custody: your wallet signs transactions and can authorize short-lived trading keys.
 
 ## Browser wallets
 - **Connect wallet** lists extensions that share a provider with this page. Choose a wallet and, if it already shares accounts, choose an address. **Choose another account** opens the wallet's permission picker where supported.
-- Click the connected address to disconnect. Reconnecting opens the wallet list again. Refreshing starts disconnected.
+- Choose **Disconnect** to reset the session. Reconnecting opens the wallet list again. Announced wallets can opt in to reconnect on reload in the current tab if the address is still authorized. On phones, open Vess in a wallet’s in-app browser. WalletConnect is unavailable.
+- Hyperliquid and Derive trading keys expire within seven days. Reloading, changing accounts or disconnecting clears local secrets. Use **Revoke** to request venue-side removal or expiry with your wallet. Review open orders separately.
+- The transaction code has not been independently audited. Vess checks supported contracts, quote terms and wallet identity. Review every signature. Wallets with atomic batching can confirm grouped calls once. Other wallets confirm individual steps.
+- Home aggregates supported networks. My loans, deposits and PT controls show the wallet’s selected network. Use Refresh for an updated portfolio.
+- APR uses simple annualization. APY includes compounding. Perps funding uses a simple annual estimate at the current hourly rate.
 
 ## Cross-chain funding
 - Choose the source EVM network, token and amount in the market ticket. Vess requests a LI.FI route and shows the recipient, expected and minimum output, estimated fees and timing before the wallet confirms.
@@ -38,7 +42,7 @@ One page, no backend custody: every action is signed by the user's own wallet.
 
 ## Leverage
 - Long ETH up to ~4.1× on Aave / Spark / Morpho by looping borrow → swap → supply (no custom contracts).
-- Open, boost, reduce or close in **one confirmation**; DeFi Saver-style overview (liq. price, net APY, exposure). Swaps via KyberSwap.
+- Open, boost, reduce or close in one confirmation with compatible wallets; DeFi Saver-style overview (liq. price, net APY, exposure). Swaps via KyberSwap.
 
 ## Fixed Rate (Morpho Midnight, via Tenor)
 - Lend or borrow USDC/WETH at a rate **locked until maturity** on Base, Ethereum and Arc: markets × maturities with lend APR, borrow APR and liquidity.
@@ -50,7 +54,7 @@ One page, no backend custody: every action is signed by the user's own wallet.
 - Leveraged **fixed yield**: buy Pendle PT, supply it on Morpho, borrow the stablecoin, buy more PT — up to ~5× (22 loopable markets: Pendle must be able to trade the loan token ⇄ PT).
 - Markets table: fixed APY, maturity countdown, borrow rate, LLTV, max leverage, net APY at your leverage.
 - Overview: health gauge, net APY, **profit if held to maturity**, **borrow rate at which it turns unprofitable**, entry cost (Pendle price impact + fee), PT liquidity, near-maturity warnings.
-- Lifecycle, each in one confirmation: **open · boost / reduce · close (sell, or repay and keep PT) · roll into a later maturity · redeem 1:1 after maturity**.
+- Lifecycle, with batching when available: **open · boost / reduce · close (sell, or repay and keep PT) · roll into a later maturity · redeem 1:1 after maturity**.
 - **PT in your wallet**: any PT you hold, with Sell (before maturity) or Redeem (after).
 
 ## Perps (aggregator: 6 venues)
@@ -58,8 +62,8 @@ One page, no backend custody: every action is signed by the user's own wallet.
 - **Venue comparison** filters by minimum order size and side-specific GMX capacity. For other venues, order size must fit within 1% of open interest plus daily volume. This is a liquidity estimate. Qualifying venues are ranked by estimated taker fee, then daily holding cost for the selected side, then liquidity. Fees include gTrade spread and applicable Hyperliquid account, deployer and builder adjustments. Lighter uses the public market fee. Markets missing fee or funding data remain visible without a recommendation. Gas, keeper fees and price impact are excluded.
 - **Layout follows the venue**: order-book venues show a live book (Hyperliquid, Lighter, Aster, dYdX); pool venues (GMX, gTrade) show the pool: long/short skew, funding + borrow per side, room left, fees.
 - **Trade in-app on Hyperliquid, GMX and gTrade** (Lighter, Aster, dYdX: live data + "Trade on …" link). Positions and open orders from all three in one table, with Close.
-- Hyperliquid: candles, live book and trades, market/limit, reduce-only, trade history; one-time setup (trading key that can't withdraw); Vess **builder code** (0.01%) once the builder wallet holds ≥100 USDC; direct Arbitrum and cross-chain funding; HIP-3 margin moves between dexes with one free signature.
-- GMX / gTrade on Arbitrum: one confirmation (approve + order), keeper fills at the oracle price within your slippage. No Vess fee on these yet.
+- Hyperliquid: candles, live book and trades, market/limit, reduce-only, trade history; session setup (trading key with no withdrawal permission); Vess **builder code** (0.01%) once the builder wallet holds ≥100 USDC; direct Arbitrum and cross-chain funding; HIP-3 margin moves between dexes with one free signature.
+- GMX / gTrade on Arbitrum support grouped approval and order where available, keeper fills at the oracle price within your slippage. No Vess fee on these yet.
 
 ## Options
 
@@ -67,7 +71,7 @@ One page, no backend custody: every action is signed by the user's own wallet.
 - **Covered Calls and Cash-Secured Puts on Rysk**. Choose a network, asset, settlement currency, expiry, strike and size. Preview live premiums and fees without connecting or funding a wallet. To trade, connect your wallet, approve collateral if needed, sign the quote and track settlement in Vess.
 
 ## Swap & Bridge
-- Any token → any token across **59 EVM chains**, best route over DEXs and bridges (LI.FI); one confirmation, bridge tracked until it arrives.
+- Swap supported tokens across EVM networks with LI.FI. The wallet must already support the source chain. The slippage limit is 0.5% or less.
 
 ## Everywhere
 - **One-click batching** (EIP-5792) on wallets that support it; step-by-step fallback otherwise.

@@ -5,12 +5,12 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { config } from '../config.js';
-import { ttlMap } from '../lib/cache.js';
-import { errMsg, log } from '../lib/log.js';
+import { relay } from '../lib/relay.js';
 import { rateLimit } from '../lib/rateLimit.js';
 import { TENOR_API } from '../services/rates/tenor.js';
 
-const H64 = '0x[0-9a-fA-F]{64}', ADDR = '0x[0-9a-fA-F]{40}';
+const H64 = '0x[0-9a-fA-F]{64}',
+  ADDR = '0x[0-9a-fA-F]{40}';
 const GET_ALLOW = [
   /^\/v1\/(chains|tokens|markets)$/,
   new RegExp(`^/v1/markets/${H64}(/(term-structure|maturities))?$`),
@@ -20,56 +20,57 @@ const GET_ALLOW = [
 ];
 const POST_ALLOW = [/^\/v1\/quotes(\/term-structure)?$/, /^\/v1\/(lend|borrow|repay|redeem|resell|manage)\/prepare$/];
 const CATALOG = /^\/v1\/(chains|tokens|markets)/; // same for everyone: cacheable
-const catalog = ttlMap<{ status: number; body: string }>(20_000);
-
-const bad = (c: Context, code: string, message: string, status: 400 | 413 | 502 | 504) => c.json({ error: { code, message } }, status);
+const bad = (c: Context, code: string, message: string, status: 400 | 413 | 502 | 504) =>
+  c.json({ error: { code, message } }, status);
 
 async function forward(c: Context, method: 'GET' | 'POST', path: string, body?: string) {
-  const q = new URLSearchParams(c.req.query()); q.delete('path');
-  const url = `${TENOR_API}${path}${q.size ? '?' + q : ''}`;
-  const cacheable = method === 'GET' && CATALOG.test(path);
-  const hit = cacheable ? catalog.get(url) : undefined;
-  const reply = (status: number, text: string) => {
-    c.header('cache-control', cacheable ? 'public, max-age=0, s-maxage=20, stale-while-revalidate=120' : 'no-store');
-    return c.body(text, status as 200, { 'content-type': 'application/json' });
-  };
-  if (hit) return reply(hit.status, hit.body);
-  try {
-    const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'vess-server' };
-    if (config.TENOR_API_KEY) headers['x-api-key'] = config.TENOR_API_KEY;
-    if (body !== undefined) headers['content-type'] = 'application/json';
-    const r = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(20_000) });
-    const text = await r.text(), ra = r.headers.get('retry-after');
-    if (ra) c.header('retry-after', ra);
-    if (cacheable && r.ok) catalog.set(url, { status: r.status, body: text });
-    return reply(r.status, text);
-  } catch (e) {
-    const timeout = e instanceof Error && e.name === 'TimeoutError';
-    log.warn('tenor relay failed', { path, error: errMsg(e) });
-    return bad(c, timeout ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM', timeout ? 'Tenor did not answer in time.' : 'Could not reach Tenor.', timeout ? 504 : 502);
+  const q = new URLSearchParams();
+  if (method === 'GET') {
+    const chain = c.req.query('chain_id');
+    if (chain && path !== '/v1/chains') {
+      if (!/^(1|8453|5042)$/.test(chain)) return bad(c, 'BAD_CHAIN', 'Unsupported chain.', 400);
+      q.set('chain_id', chain);
+    }
+    if (path.startsWith('/v1/accounts/') && c.req.query('rate_type') === 'fixed') q.set('rate_type', 'fixed');
   }
+  return relay(
+    c,
+    'Tenor',
+    TENOR_API + path + (q.size ? '?' + q : ''),
+    config.TENOR_API_KEY ? { 'x-api-key': config.TENOR_API_KEY } : {},
+    body,
+    method === 'GET' && CATALOG.test(path),
+  );
 }
 
 export const tenor = new Hono()
-  .get('/', async c => {
+  .get('/', rateLimit('tenor-get', config.TENOR_GET_RPM, 60_000), async (c) => {
     const path = c.req.query('path') ?? '';
-    if (!GET_ALLOW.some(re => re.test(path))) return bad(c, 'NOT_ALLOWED', `GET ${path} isn't relayed`, 400);
+    if (!GET_ALLOW.some((re) => re.test(path))) return bad(c, 'NOT_ALLOWED', `GET ${path} isn't relayed`, 400);
     return forward(c, 'GET', path);
   })
-  .post('/',
-    bodyLimit({ maxSize: 64 * 1024, onError: c => bad(c, 'TOO_LARGE', 'Request body too large.', 413) }),
-    async (c, next) => { // quotes are cheap and frequent; prepares build transactions and are scarce
+  .post(
+    '/',
+    bodyLimit({ maxSize: 64 * 1024, onError: (c) => bad(c, 'TOO_LARGE', 'Request body too large.', 413) }),
+    async (c, next) => {
+      // quotes are cheap and frequent; prepares build transactions and are scarce
       const path = c.req.query('path') ?? '';
-      if (!POST_ALLOW.some(re => re.test(path))) return bad(c, 'NOT_ALLOWED', `POST ${path} isn't relayed`, 400);
+      if (!POST_ALLOW.some((re) => re.test(path))) return bad(c, 'NOT_ALLOWED', `POST ${path} isn't relayed`, 400);
       await next();
     },
     async (c, next) => (/\/prepare$/.test(c.req.query('path')!) ? prepareLimit : quoteLimit)(c, next),
-    async c => {
+    async (c) => {
       let json: unknown;
-      try { json = await c.req.json(); } catch { return bad(c, 'BAD_JSON', 'Body must be JSON.', 400); }
-      if (!json || typeof json !== 'object' || Array.isArray(json)) return bad(c, 'BAD_JSON', 'Body must be a JSON object.', 400);
+      try {
+        json = await c.req.json();
+      } catch {
+        return bad(c, 'BAD_JSON', 'Body must be JSON.', 400);
+      }
+      if (!json || typeof json !== 'object' || Array.isArray(json))
+        return bad(c, 'BAD_JSON', 'Body must be a JSON object.', 400);
       return forward(c, 'POST', c.req.query('path')!, JSON.stringify(json));
-    });
+    },
+  );
 
-const quoteLimit = rateLimit('tenor-quote', 60, 60_000);
-const prepareLimit = rateLimit('tenor-prepare', 10, 60_000);
+const quoteLimit = rateLimit('tenor-quote', config.TENOR_QUOTE_RPM, 60_000);
+const prepareLimit = rateLimit('tenor-prepare', config.TENOR_PREPARE_RPM, 60_000);

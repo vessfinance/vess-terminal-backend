@@ -1,10 +1,10 @@
 # vess-terminal-backend
 
 Vess: borrow, lend, leverage, fixed rate, PT loops, perps (6 venues), options (Rysk and Derive) and swap/bridge across DeFi, from one page.
-Vess never holds wallet keys or funds. For Rysk covered calls and cash-secured puts, the browser connects directly to the [V12 taker API](https://github.com/rysk-finance/sdks/blob/main/docs/v12.md). The user approves collateral and signs the order in their wallet. Rysk submits the settlement transaction.
+Vess is noncustodial. Your wallet authorizes transactions and optional trading keys. Trading secrets stay in page memory. For Rysk covered calls and cash-secured puts, the browser connects directly to the [V12 taker API](https://github.com/rysk-finance/sdks/blob/main/docs/v12.md). The user approves collateral and signs the order in their wallet. Rysk submits the settlement transaction.
 
-- `server/`: TypeScript backend (Hono, Node 22+): market aggregation (rates, perps, options), Tenor and Derive relays. See [server/README.md](server/README.md).
-- `index.html` + `*.js`: the current single-page frontend, served by the backend in development (a separate Vite app will replace it).
+- `server/`: TypeScript backend (Hono, Node 22.12+): market aggregation (rates, perps, options), Tenor and Derive relays. See [server/README.md](server/README.md).
+- `index.html` + `*.js`: the single-page frontend. The server serves one browser module, local libraries and a stylesheet. The asset manifest lives in `server/src/lib/frontend.ts`.
 - [FEATURES.md](FEATURES.md): what the product does.
 
 ## Portfolio
@@ -32,9 +32,14 @@ Reconnect the same wallet in the same browser to resume tracking. Stopping track
 ## Run
 
 ```bash
-npm i          # installs server/ dependencies
+nvm use        # Node 22.12 or newer
+npm ci         # installs locked server dependencies
 npm run dev    # http://localhost:3000 (page + API, reloads on change)
 npm test       # backend tests
 ```
 
 Config: copy `server/.env.example` to `server/.env` (never commit it). Docker: `docker build -f server/Dockerfile -t vess-server .`
+
+## Verification
+
+Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. Use `npm run format` to apply the Biome formatter. Foundry tests and deployment settings are documented in [the server guide](server/README.md). See [review follow-up](REVIEW-FIXES.md) for test coverage, supported routes and operational checks.

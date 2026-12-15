@@ -33,5 +33,6 @@ export async function fluid(): Promise<(BorrowRow | LendRow)[]> {
         asset: tok({ ...t.asset, address: t.assetAddress }), tx: { kind: 'vault', vault: t.address } }));
     }),
   ]);
+  if(settled.every(r=>r.status==='rejected')) throw Error('All Fluid networks unavailable');
   return settled.flatMap((r): (BorrowRow | LendRow)[] => (r.status === 'fulfilled' ? r.value : [])); // one chain down doesn't drop the rest
 }

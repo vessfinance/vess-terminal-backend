@@ -60,7 +60,6 @@ if (typeof module !== 'undefined' && require.main === module) {
   console.log('recommendation self-check ok');
 }
 if (typeof window === 'undefined') { if (typeof module !== 'undefined') module.exports = { recommend, rankVenues, VENUES }; }
-else {
 
 // ---------- shared Arbitrum plumbing ----------
 const ARB = 42161, ARB_USDC_V = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
@@ -106,7 +105,7 @@ async function gmxOpen(r, { long, usd, lev, slip }) {
   const have = await usdc.balanceOf(me); if (have < colAmt) throw new Error(`You have ${ethers.formatUnits(have, 6)} USDC on Arbitrum; this needs ${ethers.formatUnits(colAmt, 6)}.`);
   const p = gmxParams(me, r.id, ARB_USDC_V, { usd, px: await freshPx('gmx', r.pool), dec: r.pool.dec, long, increase: true, slip, fee });
   const what = `${long ? 'Long' : 'Short'} ${r.n} ${money(usd)} at ${lev}× on GMX`;
-  await openBatch();
+  await openBatch(ARB,s);
   await approve(usdc, GMXC.router, colAmt, 'USDC');
   await send(what, er, 'multicall', [[er.interface.encodeFunctionData('sendWnt', [GMXC.vault, fee]), er.interface.encodeFunctionData('sendTokens', [ARB_USDC_V, GMXC.vault, colAmt]),
     er.interface.encodeFunctionData('createOrder', [p])]], fee);
@@ -125,8 +124,9 @@ async function gmxPositions(me, all, priceOf) {
   // Positions are decoded by layout: the live Reader returns more number fields than any published ABI (15 vs 10), so an ABI
   // decode misreads isLong. Each position is a static tuple: [account, market, collateralToken, sizeInUsd, sizeInTokens, collateralAmount, …, isLong]
   const w = raw.slice(2).match(/.{64}/g) || [], n = Number(BigInt('0x' + (w[1] || '0'))), per = n ? (w.length - 2) / n : 0;
+  if (w.length<2 || !Number.isInteger(per) || (n && per<7)) throw Error('Incomplete GMX response');
   const pos = Array.from({ length: n }, (_, i) => w.slice(2 + i * per, 2 + (i + 1) * per)).map(x => {
-    const addr = k => ethers.getAddress('0x' + x[k].slice(24)), num = k => BigInt('0x' + x[k]), market = addr(1), colToken = addr(2), m = all[market.toLowerCase()]; if (!m) return null;
+    const addr = k => ethers.getAddress('0x' + x[k].slice(24)), num = k => BigInt('0x' + x[k]), market = addr(1), colToken = addr(2), m = all[market.toLowerCase()]; if (!m) throw Error('GMX market metadata unavailable');
     const sizeRaw = num(3), size = +ethers.formatUnits(sizeRaw, 30), toks = +ethers.formatUnits(num(4), m.dec), px = priceOf(m.s), long = num(per - 1) === 1n;
     const col = colToken.toLowerCase() === ARB_USDC_V.toLowerCase() ? +ethers.formatUnits(num(5), 6) : null;
     return { v: 'gmx', n: m.s, long, size, sizeRaw, entry: toks ? size / toks : 0, px, pnl: px ? (long ? toks * px - size : size - toks * px) : 0, col, lev: col ? size / col : null,
@@ -151,7 +151,7 @@ async function gnsOpen(r, { long, usd, lev, slip }) {
   const usdc = new ethers.Contract(ARB_USDC_V, ERC20, s), d = new ethers.Contract(GNS, GNS_ABI, s);
   const have = await usdc.balanceOf(me); if (have < col) throw new Error(`You have ${ethers.formatUnits(have, 6)} USDC on Arbitrum; this needs ${ethers.formatUnits(col, 6)}.`);
   const what = `${long ? 'Long' : 'Short'} ${r.n} ${money(usd)} at ${lev}× on gTrade`;
-  await openBatch();
+  await openBatch(ARB,s);
   await approve(usdc, GNS, col, 'USDC');
   await send(what, d, 'openTrade', [gnsTrade(me, r.id, { long, lev, col, px: await freshPx('gtrade', { pair: r.id }) }), Math.round(slip * 1e5), ethers.ZeroAddress]);
   await flushBatch(what);
@@ -162,7 +162,7 @@ async function gnsClose(pos) {
   await send(`Close ${pos.n} on gTrade`, d, 'closeTradeMarket', [pos.index, BigInt(Math.round(await freshPx('gtrade', { pair: pos.pair }) * 1e10))]);
 }
 async function gnsPositions(me, pairs, priceOf) {
-  const d = new ethers.Contract(GNS, GNS_ABI, arbRead()), [ts, po] = await Promise.all([d.getTrades(me), d.getPendingOrders(me).catch(() => [])]);
+  const d = new ethers.Contract(GNS, GNS_ABI, arbRead()), [ts, po] = await Promise.all([d.getTrades(me), d.getPendingOrders(me)]);
   const pos = ts.filter(t => t.isOpen).map(t => {
     const [sym, dc] = GNS_COLL[Number(t.collateralIndex)] || ['?', 18], p = pairs[Number(t.pairIndex)], px = p ? priceOf(p.s, p) : 0, open = Number(t.openPrice) / 1e10, lev = Number(t.leverage) / 1e3;
     const col = +ethers.formatUnits(t.collateralAmount, dc), move = px && open ? (px / open - 1) * (t.long ? 1 : -1) : 0;
@@ -183,7 +183,4 @@ async function extBook(r) {
     return [merge(b.bids, true), merge(b.asks, false)];
   }
   return null;
-}
-
-Object.assign(window, { VENUES, venueName, recommend, depthOf, arbUsdc, gmxOpen, gmxClose, gmxPositions, gmxExecFee, freshPx, gnsOpen, gnsClose, gnsPositions, extBook, GMXC, GNS });
 }

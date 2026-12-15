@@ -8,7 +8,9 @@ let ptS = { key: null, L: 3, tab: 'adjust', slip: 0.005, seq: 0, positions: [], 
 
 // ---------- Pendle ----------
 // Pendle allows ~200 compute units / min per IP (a convert costs ~7): back off on 429, like the Kyber client.
-async function pendleQuote(chainId, tokenIn, tokenOut, amountIn, me, slip) {
+async function pendleQuote(market, tokenIn, tokenOut, amountIn, me, slip) {
+  const started=performance.now();
+  const chainId=market.chainId;
   const url = `${PENDLE_SDK}/${chainId}/convert?` + new URLSearchParams({ receiver: me, slippage: slip, enableAggregator: true, tokensIn: tokenIn, amountsIn: String(amountIn), tokensOut: tokenOut });
   let j;
   for (let i = 0; ; i++) {
@@ -19,8 +21,11 @@ async function pendleQuote(chainId, tokenIn, tokenOut, amountIn, me, slip) {
   }
   const rt = j.routes?.[0]; if (!rt?.tx) throw new Error('Pendle found no route for this trade.');
   const out = BigInt(rt.outputs[0].amount);
+  const minimum=out * BigInt(1e4 - Math.round(slip * 1e4) - 1) / 10000n;
+  validatePendle(j,market,tokenIn,tokenOut,amountIn,me,minimum);
+  measure('vess.pt-quote',started);
   return { router: rt.tx.to, data: rt.tx.data, value: BigInt(rt.tx.value || 0), amountIn: BigInt(amountIn), out, action: j.action,
-    min: out * BigInt(1e4 - Math.round(slip * 1e4) - 1) / 10000n, approvals: j.requiredApprovals || [], impact: rt.data?.priceImpact ?? 0, feeUsd: rt.data?.fee?.usd ?? 0 };
+    min: minimum, approvals: j.requiredApprovals || [], impact: rt.data?.priceImpact ?? 0, feeUsd: rt.data?.fee?.usd ?? 0 };
 }
 
 // ---------- markets & positions ----------
@@ -44,25 +49,26 @@ const ptEst = r => (d, x) => d === 'buy' ? x / r.oraclePx * (1 - PT_EST_COST) : 
 // PT loop positions (incl. matured markets) and PT sitting in the wallet, on one chain; p = any provider for it
 async function scanPT(p, chainId, me) {
   const rows = (data.pt || []).filter(r => r.chainId === chainId), pos = [], seen = new Map();
-  await Promise.all(rows.map(async r => {
+  const positionsRead = Promise.all(rows.map(async r => {
     const m = new ethers.Contract(r.tx.morpho, MORPHO, p), id = morphoId(r.tx.marketParams), x = await m.position(id, me);
     if (x.borrowShares === 0n && x.collateral === 0n) return;
     const mk = await m.market(id);
     pos.push({ r, col: x.collateral, shares: x.borrowShares, debt: (x.borrowShares * (mk.totalBorrowAssets + 1n) + mk.totalBorrowShares + 10n ** 6n - 1n) / (mk.totalBorrowShares + 10n ** 6n) });
   }));
   for (const r of rows) if (!seen.has(r.collateral.address.toLowerCase())) seen.set(r.collateral.address.toLowerCase(), r);
-  const wallet = (await Promise.all([...seen.values()].map(async r => ({ r, bal: await new ethers.Contract(r.collateral.address, ERC20, p).balanceOf(me).catch(() => 0n) })))).filter(w => w.bal > 0n);
+  const [,balances] = await Promise.all([positionsRead,Promise.all([...seen.values()].map(async r => ({ r, bal: await new ethers.Contract(r.collateral.address, ERC20, p).balanceOf(me) }))) ]);
+  const wallet=balances.filter(w => w.bal > 0n);
   return { pos, wallet };
 }
-async function loadPT() {
+async function loadPT(provider,network) {
   const revision = walletRevision, owner = account;
   if (!account) { ptS.positions = []; ptS.wallet = []; return renderPT(); }
   try {
-    const p = new ethers.BrowserProvider(walletProvider()), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    const p = provider || new ethers.BrowserProvider(walletProvider()), chainId = network ?? (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
     const { pos, wallet } = await scanPT(p, chainId, owner);
     if (revision !== walletRevision) return;
     ptS.positions = pos; ptS.wallet = wallet;
-  } catch (e) { log('Could not load PT positions: ' + (e.shortMessage || e.message), 'bad'); }
+  } catch (e) { log('Could not load PT positions: ' + (userError(e)), 'bad'); }
   renderPT();
 }
 
@@ -80,7 +86,7 @@ async function renderPT() {
   $('ptStatNet').textContent = live.length ? pct(Math.max(...live.filter(x => ptDays(x) >= 7).map(x => ptNetAt(x, Math.min(3, maxLeverage(x.ltv)))))) : '—';
   renderPTTable(live, r); renderPTWallet();
   if (!r) {
-    const message = data.pending?.includes('pt') ? 'Loading Pendle markets…' : 'No PT loop markets right now.';
+    const message = data.errors?.['Pendle PT'] ? 'Pendle PT data unavailable. Retrying…' : data.pending?.includes('pt') ? 'Loading Pendle markets…' : 'No PT loop markets right now.';
     $('ptOv').innerHTML = `<p class="empty" style="padding:24px">${message}</p>`;
     return;
   }
@@ -129,8 +135,8 @@ async function renderPT() {
     </dl></div>
     ${r.expired ? `<p class="ov-warn">This PT has matured: it now redeems 1:1 for its underlying with no price impact. Close to repay and take your funds out.</p>`
       : days < 14 ? `<p class="ov-warn">Matures in ${Math.ceil(days)} days. Entering this close to maturity rarely covers the swap costs; selling before maturity costs the spread again, holding to maturity doesn't.</p>` : ''}
-    ${account && walletChainId && walletChainId !== r.chainId ? `<p class="ov-note">Your wallet is on another network, so a position on ${esc(r.chain)} won't show yet. <button class="link" onclick="switchChain(${r.chainId}).then(loadPositions).catch(e => log(e.message, 'bad'))">Switch to ${esc(r.chain)}</button></p>`
-      : !account ? `<p class="ov-note">Connect your wallet to see and manage your PT loops. <button class="link" onclick="connect()">Connect wallet</button></p>` : ''}`;
+    ${account && walletChainId && walletChainId !== r.chainId ? `<p class="ov-note">Your wallet is on another network, so a position on ${esc(r.chain)} won't show yet. <button class="link" data-action="switch" data-chain="${r.chainId}">Switch to ${esc(r.chain)}</button></p>`
+      : !account ? `<p class="ov-note">Connect your wallet to see and manage your PT loops. <button class="link" data-action="connect">Connect wallet</button></p>` : ''}`;
 
   // ticket
   $('ptTabs').hidden = !has; document.querySelectorAll('#ptTabs button').forEach(b => { b.classList.toggle('on', b.dataset.t === mode); b.hidden = b.dataset.t === 'adjust' && r.expired; });
@@ -178,7 +184,7 @@ function ptCostQuote(r, vol) {
   const k = r.market + vol.toFixed(0); if (ptS.costKey === k) return;
   clearTimeout(ptCostT); ptCostT = setTimeout(async () => {
     try {
-      const q = await pendleQuote(r.chainId, r.asset.address, r.collateral.address, ethers.parseUnits(vol.toFixed(r.asset.decimals), r.asset.decimals), account || PREVIEW_FROM, ptS.slip);
+      const q = await pendleQuote(r, r.asset.address, r.collateral.address, ethers.parseUnits(vol.toFixed(r.asset.decimals), r.asset.decimals), account || PREVIEW_FROM, ptS.slip);
       const imp = Math.max(0, -q.impact); ptS.cost = { usd: vol * imp + q.feeUsd, pct: imp, fee: q.feeUsd }; ptS.costKey = k;
       if ($('ptCost')) $('ptCost').textContent = ptCostText();
     } catch { if ($('ptCost')) $('ptCost').textContent = 'n/a'; }
@@ -196,7 +202,7 @@ function renderPTTable(live, sel) {
       <td class="r num hide-sm hide-md">${pct(m.ltv)}</td><td class="r num hide-sm">${lx(maxLeverage(m.ltv))}</td>
       <td class="r num ${net >= 0 ? 'pos' : 'neg'}"><b>${(net >= 0 ? '+' : '') + pct(net)}</b></td><td class="r num hide-sm hide-md">${fmtUsd(m.liquidityUsd)}</td>
       <td class="r"><button class="btn btn-sm" data-ptm="${ptKey(m)}">${sel && ptKey(m) === ptKey(sel) ? 'Selected' : 'Select'}</button></td></tr>`; }).join('')
-    || `<tr><td colspan="9" class="empty">${data.pending?.includes('pt') ? 'Loading Pendle quotes…' : 'No live PT loop markets right now.'}</td></tr>`;
+    || `<tr><td colspan="9" class="empty">${data.errors?.['Pendle PT'] ? 'Pendle PT data unavailable. Retrying…' : data.pending?.includes('pt') ? 'Loading Pendle quotes…' : 'No live PT loop markets right now.'}</td></tr>`;
   document.querySelectorAll('button[data-ptm]').forEach(b => b.onclick = () => { ptS.key = b.dataset.ptm; ptS.tab = 'adjust'; ptS.costKey = ''; renderPT(); $('ptGrid').scrollIntoView({ behavior: 'smooth' }); });
 }
 function renderPTWallet() {
@@ -218,8 +224,8 @@ async function runPT(r, mode) {
     if (!e && mode !== 'open') throw new Error(`No PT loop on ${r.market} to change.`);
     const units = (x, d) => ethers.parseUnits(Math.max(0, x).toFixed(d), d);
     const m = new ethers.Contract(r.tx.morpho, MORPHO, s), mp = r.tx.marketParams, loanTok = new ethers.Contract(r.asset.address, ERC20, s);
-    const legQuotes = [], quote = (mk, dir, x) => pendleQuote(mk.chainId, dir === 'buy' ? mk.asset.address : mk.collateral.address, dir === 'buy' ? mk.collateral.address : mk.asset.address, units(x, dir === 'buy' ? mk.asset.decimals : mk.collateral.decimals), me, slip);
-    const swapFor = (mk, bucket) => async (dir, x) => { const q = await quote(mk, dir, x); bucket.push(q); return +ethers.formatUnits(q.min, dir === 'buy' ? mk.collateral.decimals : mk.asset.decimals); };
+    const legQuotes = [], quote = (mk, dir, x) => pendleQuote(mk, dir === 'buy' ? mk.asset.address : mk.collateral.address, dir === 'buy' ? mk.collateral.address : mk.asset.address, units(x, dir === 'buy' ? mk.asset.decimals : mk.collateral.decimals), me, slip);
+    const swapFor = (mk, bucket) => async (dir, x) => { log('Pricing PT swap '+(bucket.length+1)+'…'); const q = await quote(mk, dir, x); bucket.push(q); return +ethers.formatUnits(q.min, dir === 'buy' ? mk.collateral.decimals : mk.asset.decimals); };
     log(`Pricing PT trades on Pendle for ${r.market}…`);
 
     // 1) plan the unwind / lever change on this market with real Pendle quotes
@@ -232,12 +238,14 @@ async function runPT(r, mode) {
     const plan = await ptPlan(r, mode, swapFor(r, legQuotes), s0), up = plan.legs[0]?.borrow != null;
     const unwind = mode === 'close' || mode === 'roll', keep = mode === 'close' && $('ptKeep').checked;
     const left = unwind ? e.col - legQuotes.reduce((a, q) => a + q.amountIn, 0n) : 0n;
-    const sellQ = unwind && !keep && left > 0n ? await pendleQuote(r.chainId, r.collateral.address, r.asset.address, left, me, slip) : null;
+    const sellQ = unwind && !keep && left > 0n ? await pendleQuote(r, r.collateral.address, r.asset.address, left, me, slip) : null;
 
     // 2) roll: open the new maturity with what the unwind frees up (sale proceeds − debt, with interest headroom)
     let T = null, rollDep = null, rollQ = null, rollPlan = null; const rollQuotes = [];
     if (mode === 'roll') {
       T = ptByKey($('ptRollTo').value); if (!T) throw new Error('Pick a maturity to roll into.');
+      validateMarket(T);
+      if(T.chainId!==r.chainId || !same(T.asset.address,r.asset.address)) throw Error('Roll must stay on the same network and asset.');
       const freed = legQuotes.reduce((a, q) => a + q.min, 0n) + (sellQ?.min || 0n) - (e.debt + e.debt / 300n + 1n);
       if (freed <= 0n) throw new Error('Nothing left to roll after repaying.');
       rollDep = freed; rollQ = await quote(T, 'buy', +ethers.formatUnits(freed, T.asset.decimals));
@@ -256,7 +264,8 @@ async function runPT(r, mode) {
     if (rollQ) { add(T.collateral.address, T.tx.morpho, rollQ.min, T.collateral.symbol); for (const q of rollQuotes) add(T.collateral.address, T.tx.morpho, q.min, T.collateral.symbol); }
     const pendleTx = (q, label) => sendTx(label, s, { to: q.router, data: q.data, value: q.value });
 
-    await openBatch();
+    validateMarket(r);
+    await openBatch(r.chainId,s);
     for (const a of need.values()) await approve(new ethers.Contract(a.tok, ERC20, s), a.spender, a.amt, a.sym);
     if (depQ) { await pendleTx(depQ, `Buy ${r.collateral.symbol}`); await send('Supply PT', m, 'supplyCollateral', [mp, depQ.min, me, '0x']); }
     if (up) for (const q of legQuotes) {
@@ -286,7 +295,7 @@ async function runPT(r, mode) {
     await flushBatch(what);
     if (mode === 'roll') ptS.key = ptKey(T);
     busy = false; log(`${what} done.`, 'ok');
-  } catch (x) { batch = null; busy = false; log(x.shortMessage || x.reason || x.message, 'bad'); }
+  } catch (x) { batch = null; busy = false; log(userError(x), 'bad'); }
   busy = false; render(); await loadPositions();
 }
 
@@ -295,13 +304,14 @@ async function ptSellWallet(w) {
   const r = w.r; busy = true; renderPT();
   try {
     await switchChain(r.chainId);
-    const s = await signer(), me = await s.getAddress(), q = await pendleQuote(r.chainId, r.collateral.address, r.asset.address, w.bal, me, ptS.slip);
-    await openBatch();
+    const s = await signer(), me = await s.getAddress(), q = await pendleQuote(r, r.collateral.address, r.asset.address, w.bal, me, ptS.slip);
+    validateMarket(r);
+    await openBatch(r.chainId,s);
     for (const a of q.approvals) await approve(new ethers.Contract(a.token, ERC20, s), q.router, BigInt(a.amount), r.collateral.symbol);
     await sendTx(`${r.expired ? 'Redeem' : 'Sell'} ${r.collateral.symbol}`, s, { to: q.router, data: q.data, value: q.value });
     await flushBatch(`${r.expired ? 'Redeem' : 'Sell'} ${r.collateral.symbol}`);
     busy = false; log(`${r.expired ? 'Redeemed' : 'Sold'} ${r.collateral.symbol} for ≈ ${fmtAmt(+ethers.formatUnits(q.out, r.asset.decimals))} ${r.asset.symbol}.`, 'ok');
-  } catch (x) { batch = null; busy = false; log(x.shortMessage || x.message, 'bad'); }
+  } catch (x) { batch = null; busy = false; log(userError(x), 'bad'); }
   busy = false; await loadPositions();
 }
 
@@ -314,4 +324,3 @@ $('ptChips').onclick = e => { const b = e.target.closest('[data-l]'); if (b) { p
 document.querySelectorAll('#ptTabs button').forEach(b => b.onclick = () => { ptS.tab = b.dataset.t; renderPT(); });
 document.querySelectorAll('#ptSlip button').forEach(b => b.onclick = () => { ptS.slip = +b.dataset.s; ptS.costKey = ''; renderPT(); });
 $('ptChange').onclick = $('ptMkt').onclick = () => $('ptMarketsP').scrollIntoView({ behavior: 'smooth' });
-renderPT();

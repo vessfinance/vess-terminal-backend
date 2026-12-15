@@ -27,10 +27,8 @@ const Funding = (() => {
   // Aave/Spark issue aTokens. ERC-4626 vaults issue their own shares.
   async function lendingToken(r) {
     const id = r.chainId;
-    const urls = chainOf(id)?.metamask?.rpcUrls || [];
-    for (const url of urls.slice(0, 3)) {
-      const p = new ethers.JsonRpcProvider(url, id, { staticNetwork: true });
-      try {
+    validateMarket(r);
+    return withRpc(id,async p=>{
         const aave = r.tx.kind === 'aave';
         const target = aave ? (await new ethers.Contract(r.tx.pool, POOL, p).getReserveData(r.asset.address)).aToken : r.tx.vault;
         const receipt = new ethers.Contract(target, ['function decimals() view returns (uint8)', 'function asset() view returns (address)',
@@ -38,15 +36,13 @@ const Funding = (() => {
         const [underlying, decimals] = await Promise.all([aave ? receipt.UNDERLYING_ASSET_ADDRESS() : receipt.asset(), receipt.decimals()]);
         if (!matches(underlying, r.asset.address)) throw Error('Wrong underlying.');
         return { chainId: id, address: target, decimals: Number(decimals), symbol: r.asset.symbol + ' shares' };
-      } catch { /* try another RPC */ } finally { p.destroy(); }
-    }
-    throw Error('Unable to verify the lending receipt token. Use the local deposit instead.');
+    });
   }
 
   function validate(q, plan) {
     const { source: f, target: t, owner, receiver, input, minimum, router } = plan;
     const a = q.action, tx = q.transactionRequest, e = q.estimate;
-    if (!address(owner) || !address(receiver) || !a || !e || !tx || a.slippage > 0.005 || a.fromChainId !== f.chainId || a.toChainId !== t.chainId ||
+    if (!address(owner) || !address(receiver) || !a || !e || !tx || !Number.isFinite(a.slippage) || a.slippage<0 || a.slippage > (plan.slippage ?? 0.005) || a.slippage>0.005 || a.fromChainId !== f.chainId || a.toChainId !== t.chainId ||
         !matches(a.fromAddress, owner) || !matches(a.toAddress, receiver) ||
         !matches(a.fromToken?.address, norm(f)) || !matches(a.toToken?.address, norm(t)) ||
         a.fromToken.decimals !== f.decimals || a.toToken.decimals !== t.decimals ||
@@ -169,16 +165,11 @@ const Funding = (() => {
     }
     if (!isNative(job.target)) {
       // A bridge can settle its own leg without delivering the promised token to the user.
-      if (!sw.chains.length) sw.chains = (await lifi('/chains', { chainTypes: 'EVM' })).chains.filter(c => c.mainnet);
-      const urls = chainOf(job.target.chainId)?.metamask?.rpcUrls || [];
-      let receipt;
-      for (const url of urls.slice(0, 3)) {
-        const p = new ethers.JsonRpcProvider(url, job.target.chainId, { staticNetwork: true });
-        try {
-          receipt = await p.getTransactionReceipt(d.hash);
-          if (receipt) break;
-        } catch { /* use the next public RPC */ } finally { p.destroy(); }
-      }
+      const receipt=await withRpc(job.target.chainId,async p=>{
+        const receipt=await p.getTransactionReceipt(d.hash);
+        if(!receipt) throw Error('Receipt pending');
+        return receipt;
+      }).catch(()=>null);
       if (!receipt) return { text: 'Route reports delivery. Waiting for a destination receipt.' };
       if (!receivedTokens(receipt, job)) return { stopped: true, text: 'Destination receipt did not confirm the expected transfer. Check it before retrying.' };
     }
@@ -289,7 +280,7 @@ async function openFunding(dest, initial = '') {
   fundLock(true);
   fundMessage('Loading networks…');
   try {
-    if (!sw.chains.length) sw.chains = (await lifi('/chains', { chainTypes: 'EVM' })).chains.filter(c => c.mainnet).sort((a, b) => a.name.localeCompare(b.name));
+    if (!sw.chains.length) sw.chains = supportedChains(await lifi('/chains',{chainTypes:'EVM'}));
     const current = Number(await walletProvider().request({ method: 'eth_chainId' }));
     if (seq !== fund.seq) return;
     const networks = sw.chains.filter(c => c.chainType === 'EVM' && c.diamondAddress && c.id !== 1337);
@@ -424,8 +415,8 @@ async function checkFunding(manual = false) {
       if (!j.stopped && !j.done && !j.auth && Date.now() - j.at < 1800000) fund.timer = setTimeout(checkFunding, 8000);
       if (j.done) {
         sw.bal = {};
-        window.homeDirty?.();
-        window.renderHome?.();
+        features.homeDirty?.();
+        features.renderHome?.();
         if (j.kind === 'hl') loadUser().then(renderPerps).catch(() => {});
         if (j.kind === 'lend') loadDeposits().catch(() => {});
         if (j.kind === 'wallet' && isPool(selRow())) loadPools(true).then(renderPerps).catch(() => {});
@@ -453,9 +444,9 @@ $('fundClose').onclick = () => { if (!fund.sending) $('fundDialog').close(); };
 $('fundDialog').onclose = () => { ++fund.seq; fund.quote = null; };
 $('fundTrack').onclick = () => $('fundDialog').showModal();
 $('fundGo').onclick = fundAction;
-$('fundDismiss').onclick = () => {
+$('fundDismiss').onclick = async () => {
   const j = fund.job;
-  if (!j || (!j.done && !j.stopped && !confirm('Stop tracking? This does not cancel the transfer. Save the transaction hash before continuing.'))) return;
+  if (!j || (!j.done && !j.stopped && !await reviewAction('Stop tracking?', 'The transfer continues after you stop tracking. Save the transaction hash before continuing.', 'Stop tracking'))) return;
   clearTimeout(fund.timer);
   try { localStorage.removeItem(fundKey(j.owner)); } catch {}
   fund.job = null;

@@ -1,3 +1,6 @@
+import { fetchJson } from '../lib/http.js';
+import { z } from 'zod';
+import { config } from '../config.js';
 import { swr } from '../lib/cache.js';
 
 // Only public token metadata is shared. Wallet addresses never enter this cache.
@@ -23,10 +26,10 @@ export function walletCatalog(tokens: Record<string, Token[]>) {
   }));
 }
 
-export const portfolioTokens = swr('portfolio-tokens', 300_000, async () => {
-  const r = await fetch('https://li.quest/v1/tokens?chains=' + networks.join(','), { signal: AbortSignal.timeout(18000) });
-  if (!r.ok) throw Error('Token list unavailable');
-  const { tokens } = await r.json() as { tokens: Record<string, Token[]> };
+export const portfolioTokens = swr('portfolio-tokens', config.TOKENS_TTL_MS, async () => {
+  const {tokens} = await fetchJson<{tokens:Record<string,Token[]>}>('https://li.quest/v1/tokens?chains=' + networks.join(','), {
+    timeoutMs:18000, schema:z.object({tokens:z.record(z.string(),z.array(z.looseObject({address:z.string(),symbol:z.string()})))})
+  });
   if (!tokens?.[1]?.length) throw Error('Missing token catalog');
   return walletCatalog(tokens);
 });

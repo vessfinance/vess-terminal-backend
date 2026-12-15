@@ -39,7 +39,7 @@ function boot(legacy = false) {
   const errors = vi.fn(), loadPositions = vi.fn();
   const ui = runInNewContext('let account = null, walletChainId = null, positions = [];\n' + source +
     '\n({connect,disconnect,walletProvider,signer,owner:()=>account})', {
-    window, $, Event, document: { createElement: () => ({}), body: { dataset: { view: 'portfolio' } } },
+    features:window, window, $, Event, document: { createElement: () => ({}), body: { dataset: { view: 'portfolio' } } },
     FORK: 0, log: vi.fn(), console: { error: errors }, renderPositions: vi.fn(), loadPositions,
     same: (x: string, y: string) => x === y, ethers: { getAddress: String, isAddress: Boolean,
       BrowserProvider: class { getSigner(address: string) { return address; } } },

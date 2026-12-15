@@ -80,6 +80,7 @@ const Portfolio = (() => {
       const usd = vaults.value.reduce((a, v) => a + number(v.equity), 0);
       if (usd) add({ name: 'Hyperliquid', detail: 'Vault equity', usd });
     } catch { warn('Hyperliquid vaults'); }
+    const spotRead=(async()=>{
     try {
       const balances = spot.value.balances.filter(t => number(t.total));
       const prices = new Map([[0, 1]]);
@@ -98,6 +99,8 @@ const Portfolio = (() => {
           usd: price ? price * +b.total : null });
       }
     } catch { warn('Hyperliquid balances'); }
+    })();
+    const perpsRead=(async()=>{
     // Unified and portfolio margin already hold collateral in spot, shared across all DEXs.
     if (typeof mode.value !== 'string') return warn('Hyperliquid account mode');
     if (/unified|portfolio/i.test(mode.value)) return;
@@ -114,6 +117,8 @@ const Portfolio = (() => {
         if (usd) add({ name: 'Hyperliquid', detail: (dex ? dex + ' · ' : '') + 'Perps equity', usd });
       } catch { warn('Hyperliquid perps'); }
     });
+    })();
+    await Promise.all([spotRead,perpsRead]);
   }
 
   async function pools(owner, add, warn, markets) {
@@ -199,7 +204,7 @@ const Portfolio = (() => {
       ['function tryAggregate(bool,(address,bytes)[]) view returns ((bool,bytes)[])'], provider);
     const input = erc.encodeFunctionData('balanceOf', [owner]);
     const values = [];
-    for (let i = 0; i < tokens.length; i += 100) {
+    await parallel(Array.from({length:Math.ceil(tokens.length/100)},(_,n)=>100*n),3,async i=>{
       const group = tokens.slice(i, i + 100);
       let result;
       try {
@@ -212,7 +217,7 @@ const Portfolio = (() => {
         const [ok, hex] = result[j];
         if (ok && /^0x[a-f0-9]{64}$/i.test(hex)) values.push({ ...t, amt: +ethers.formatUnits(hex, t.decimals) });
       });
-    }
+    });
     if (tokens.length && !values.length) throw Error('No readable tokens');
     return values;
   }

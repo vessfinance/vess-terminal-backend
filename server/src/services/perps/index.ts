@@ -1,6 +1,8 @@
+import { validated, perpSchema } from '../../lib/marketSchemas.js';
+import { config } from '../../config.js';
 // Every perp market on six venues, normalized so the frontend can compare them. A failing venue is reported in
 // `errors` and left out; the others are still served.
-import { swr } from '../../lib/cache.js';
+import { swr, timed } from '../../lib/cache.js';
 import { errMsg, log } from '../../lib/log.js';
 import type { PerpRow, PerpsPayload, Venue } from '../../types.js';
 import { aster, dydx, lighter } from './books.js';
@@ -12,21 +14,37 @@ import { hyperliquid } from './hyperliquid.js';
 async function build(): Promise<PerpsPayload> {
   const errors: PerpsPayload['errors'] = {};
   const safe = async <T>(v: Venue, p: Promise<T>, empty: T): Promise<T> => {
-    try { return await p; } catch (e) { errors[v] = errMsg(e); log.warn('venue failed', { venue: v, error: errors[v] }); return empty; }
+    try {
+      return await timed(v, p);
+    } catch (e) {
+      errors[v] = errMsg(e);
+      log.warn('venue failed', { venue: v, error: errors[v] });
+      return empty;
+    }
   };
-  // gTrade first: its pair groups give the other venues' TradFi names a category
-  const gt = await safe('gtrade', gtrade(), []);
   const cats: Categories = {};
-  for (const r of gt) if (!cats[r.s] || r.c !== 'crypto') cats[r.s] = r.c;
-  const [hl, gm, li, as, dy] = await Promise.all([
-    safe('hl', hyperliquid(cats), []), safe('gmx', gmx(cats), { rows: [], all: {} }),
-    safe('lighter', lighter(cats), []), safe('aster', aster(cats), []), safe('dydx', dydx(cats), []),
+  const [gt, hl, gm, li, as, dy] = await Promise.all([
+    safe('gtrade', gtrade(), []),
+    safe('hl', hyperliquid(cats), []),
+    safe('gmx', gmx(cats), { rows: [], all: {} }),
+    safe('lighter', lighter(cats), []),
+    safe('aster', aster(cats), []),
+    safe('dydx', dydx(cats), []),
   ]);
-  const rows: PerpRow[] = [...hl, ...gm.rows, ...gt, ...li, ...as, ...dy].filter(r => Number.isFinite(r.px) && r.px > 0);
-  for (const r of rows) for (const k of ['ch', 'vol', 'oi', 'fl', 'fs'] as const) if (r[k] != null && !Number.isFinite(r[k])) r[k] = null;
+  for (const r of gt) if (!cats[r.s] || r.c !== 'crypto') cats[r.s] = r.c;
+  const rows: PerpRow[] = validated(perpSchema, [...hl, ...gm.rows, ...gt, ...li, ...as, ...dy]);
+  for (const row of rows) if (row.v !== 'gtrade' && cats[row.s]) row.c = cats[row.s]!;
+  for (const r of rows)
+    for (const k of ['ch', 'vol', 'oi', 'fl', 'fs'] as const) if (r[k] != null && !Number.isFinite(r[k])) r[k] = null;
   if (!rows.length) throw new Error('every perp venue failed'); // don't replace good cached data with nothing
-  return { at: Date.now(), errors, rows, gmxAll: gm.all };
+  // Preserve market identity for account lookups when a venue drops out of this
+  // refresh. A stale venue must remain visibly flagged in the response.
+  const previous = perpsCache.peek();
+  if (previous) {
+    for (const row of previous.rows) if (errors[row.v]) rows.push(row);
+  }
+  return { at: Date.now(), errors, rows, gmxAll: errors.gmx && previous ? previous.gmxAll : gm.all };
 }
 
 /** Fresh for 15 s; up to 5 min stale while a refresh runs. */
-export const perpsCache = swr('perps', 15_000, build, 5 * 60_000);
+export const perpsCache = swr('perps', config.PERPS_TTL_MS, build, 5 * 60_000);

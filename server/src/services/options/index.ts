@@ -1,10 +1,11 @@
+import { config } from '../../config.js';
 import { swr } from '../../lib/cache.js';
 import type { OptionRow, OptionsIndex } from '../../types.js';
 import { deriveChains } from './venues.js';
 import { ryskCache } from './rysk.js';
 
 let firstChains: OptionRow[] = [];
-const deriveCache = swr('options:derive', 90_000, async () => {
+const deriveCache = swr('options:derive', config.DERIVE_TTL_MS, async () => {
   try {
     return await deriveChains(rows => { firstChains = rows; });
   } finally {

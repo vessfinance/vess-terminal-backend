@@ -45,8 +45,9 @@ function fxRequote() {
   if (k === fx.qKey || k === fx.tried) return; // each distinct quote is asked for once (no retry loop on errors)
   fx.tried = k; clearTimeout(fxTimer); // only a new request replaces a pending one
   fxTimer = setTimeout(async () => {
+    const started=performance.now();
     const seq = ++fxSeq; fx.qBusy = true; renderFixed();
-    try { const q = await tenor('POST', '/v1/quotes', { chain_id: r.chainId, maturity_id: r.maturityId, action: fx.side, size: { principal } }); if (seq === fxSeq) { fx.quote = q; fx.qKey = k; fx.qErr = ''; } }
+    try { const q = await tenor('POST', '/v1/quotes', { chain_id: r.chainId, maturity_id: r.maturityId, action: fx.side, size: { principal } }); if (seq === fxSeq) { measure('vess.fixed-quote',started); fx.quote = q; fx.qKey = k; fx.qErr = ''; } }
     catch (e) { if (seq === fxSeq) { fx.quote = null; fx.qKey = ''; fx.qErr = e.code === 'INSUFFICIENT_LIQUIDITY' && e.details?.available ? `Only ${fmtAmt(+ethers.formatUnits(e.details.available, r.asset.decimals))} ${r.asset.symbol} available at this maturity.` : e.message; } }
     if (seq === fxSeq) { fx.qBusy = false; renderFixed(); }
   }, 500);
@@ -63,7 +64,7 @@ async function renderFixed() {
   if (!r) {
     $('fxSum').innerHTML = '';
     $('fxGo').disabled = true;
-    $('fxGo').textContent = data.pending?.includes('fixed') ? 'Loading fixed-rate markets…' : 'No fixed-rate markets right now';
+    $('fxGo').textContent = data.errors?.['Tenor fixed'] ? 'Tenor data unavailable. Retrying…' : data.pending?.includes('fixed') ? 'Loading fixed-rate markets…' : 'No fixed-rate markets right now';
     return;
   }
   fx.key = fxKey(r);
@@ -119,7 +120,7 @@ function renderFxTable(rows, sel) {
       <td class="r num">${fxSideOk(r, 'borrow') ? `<b>${pct(r.borrowRate)}</b>` : '<span class="muted">—</span>'}</td>
       <td class="r num hide-sm hide-md">${r.lendLiq >= FX_MIN_LIQ ? fmtAmt(r.lendLiq) : '—'}</td><td class="r num hide-sm hide-md">${r.borrowLiq >= FX_MIN_LIQ ? fmtAmt(r.borrowLiq) : '—'}</td>
       <td class="r"><button class="btn btn-sm" data-fk="${fxKey(r)}">${sel && fxKey(r) === fxKey(sel) ? 'Selected' : 'Select'}</button></td></tr>`).join('')
-    || `<tr><td colspan="7" class="empty">${data.pending?.includes('fixed') ? 'Loading Tenor quotes…' : 'No fixed-rate liquidity right now.'}</td></tr>`;
+    || `<tr><td colspan="7" class="empty">${data.errors?.['Tenor fixed'] ? 'Tenor data unavailable. Retrying…' : data.pending?.includes('fixed') ? 'Loading Tenor quotes…' : 'No fixed-rate liquidity right now.'}</td></tr>`;
   document.querySelectorAll('button[data-fk]').forEach(b => b.onclick = () => { fx.key = b.dataset.fk; const r = fxSel(); if (r && !fxSideOk(r, fx.side)) fx.side = fx.side === 'lend' ? 'borrow' : 'lend'; fx.qKey = ''; fx.tried = ''; renderFixed(); fxRequote(); $('fxGrid').scrollIntoView({ behavior: 'smooth' }); });
 }
 
@@ -134,14 +135,17 @@ async function fxFetchPositions(addr, onError = () => {}) {
 async function fxLoadPositions() {
   if (!account) { fx.positions = []; return renderFxPositions(); }
   fx.posBusy = true; fx.posFor = account;
-  const revision = walletRevision, found = await fxFetchPositions(account);
+  const failed=[];
+  const revision = walletRevision, found = await fxFetchPositions(account,name=>failed.push(name));
   if (revision !== walletRevision) return;
-  fx.positions = found;
-  fx.posBusy = false; renderFixed(); window.homeDirty?.();
+  fx.failed=failed;
+  fx.positions=[...found,...fx.positions.filter(p=>failed.includes(TENOR_NAME[p.chain_id]))];
+  fx.posBusy = false; renderFixed(); features.homeDirty?.();
 }
 function renderFxPositions() {
-  $('fxPosNote').textContent = fx.posBusy ? '· loading…' : '';
-  $('fxPos').innerHTML = !account ? '<p class="empty" style="padding:14px 20px">Connect your wallet to see your fixed-rate lends and loans. <button class="link" onclick="connect()">Connect wallet</button></p>'
+  $('fxPosNote').textContent = fx.posBusy ? '· loading…' : fx.failed?.length ? 'Delayed on '+fx.failed.join(', ')+'. Showing last known positions.' : '';
+  $('fxPos').innerHTML = !account ? '<p class="empty" style="padding:14px 20px">Connect your wallet to see your fixed-rate lends and loans. <button class="link" data-action="connect">Connect wallet</button></p>'
+    : !fx.positions.length && fx.failed?.length ? '<p class="empty">Some balances are unavailable. Refresh before trading.</p>'
     : !fx.positions.length ? '<p class="empty" style="padding:14px 20px">No fixed-rate positions on Base, Ethereum or Arc yet.</p>'
     : fx.positions.map((p, i) => {
       const t = fxTok(p.token, p.chain_id), lend = p.side === 'lend', b = p.balance || {}, now = fxAmtOf(b.current_value, t), atMat = fxAmtOf(b.amount_at_maturity, t);
@@ -162,15 +166,23 @@ async function fxRun(chainId, path, body, what) {
     await switchChain(chainId);
     const s = await signer(), me = await s.getAddress();
     log(`Preparing ${what} with Tenor…`);
-    const p = await tenor('POST', path, { chain_id: chainId, wallet: me, wallet_kind: 'eoa', client_id: 'vess', deadline_at: Math.floor(Date.now() / 1000) + 300, ...body });
+    const request = { chain_id: chainId, wallet: me, wallet_kind: 'eoa', client_id: 'vess', deadline_at: Math.floor(Date.now() / 1000) + 300, ...body };
+    const position=fx.positions.find(x=>x.chain_id===chainId && x.maturity_id===body.maturity_id);
+    const market=data.fixed?.find(x=>x.chainId===chainId && x.maturityId===body.maturity_id);
+    const p=await tenor('POST',path,request);
     for (const w of p.warnings || []) log(w.message, 'warn');
     if (p.status !== 'ready' || !p.steps?.length) throw new Error(p.summary ? `Can't send yet: ${p.summary}` : 'Tenor returned nothing to send.');
+    validateTenor(p,request,path.split('/')[2],{
+      asset:market?.asset || fxTok(position?.token,chainId),
+      maturesAt:market?.maturesAt || position?.matures_at,
+      repayLimit:position?.balance?.amount_at_maturity
+    });
     log(p.summary);
-    await openBatch();
+    await openBatch(chainId,s);
     for (const st of p.steps) await sendTx(st.description || st.role, s, { to: st.transaction.to, data: st.transaction.data, value: BigInt(st.transaction.value || 0) });
     await flushBatch(p.summary);
     busy = false; log(`${p.summary}: done.`, 'ok');
-  } catch (e) { batch = null; busy = false; log(e.shortMessage || e.reason || e.message, 'bad'); }
+  } catch (e) { batch = null; busy = false; log(userError(e), 'bad'); }
   busy = false; fx.posFor = null; fx.qKey = ''; fx.tried = ''; renderFixed(); fxRequote();
   setTimeout(fxLoadPositions, 4000); // Tenor indexes after a confirmation
 }
@@ -195,4 +207,3 @@ $('fxAmt').oninput = () => { renderFixed(); fxRequote(); };
 $('fxCol').oninput = $('fxColTok').onchange = () => renderFixed();
 $('fxChange').onclick = $('fxMkt').onclick = () => $('fxMarketsP').scrollIntoView({ behavior: 'smooth' });
 $('fxRefresh').onclick = () => { fx.posFor = null; fxLoadPositions(); };
-renderFixed();

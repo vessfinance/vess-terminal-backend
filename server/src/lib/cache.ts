@@ -1,6 +1,6 @@
 // Stale-while-revalidate cache for expensive aggregations.
 // Fresh → served from memory. Stale (up to maxStaleMs) → served immediately while one background refresh runs.
-// Empty or too old → callers wait for the refresh. Concurrent misses share one upstream fetch (single-flight).
+// On refresh failure keep the last good value, including beyond maxStaleMs. Empty → callers wait for the refresh. Concurrent misses share one upstream fetch (single-flight).
 // Each cache is also snapshotted to disk (CACHE_DIR), so a restart serves the last data at once and refreshes behind it
 // instead of making the first visitors wait on every upstream API.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -8,52 +8,100 @@ import { join } from 'node:path';
 import { config } from '../config.js';
 import { errMsg, log } from './log.js';
 
-export interface CacheStatus { name: string; ageMs: number | null; refreshing: boolean; lastError: string | null }
-interface Cached<T> { value: T; ageMs: number; stale: boolean }
+export interface CacheStatus {
+  name: string;
+  durationMs: number | null;
+  ageMs: number | null;
+  refreshing: boolean;
+  lastError: string | null;
+}
+interface Cached<T> {
+  value: T;
+  ageMs: number;
+  stale: boolean;
+  expired?: boolean;
+}
 export interface Swr<T> {
   get(): Promise<Cached<T>>;
   read(): Cached<T> | undefined;
   status(): CacheStatus;
+  peek(): T | undefined;
   warm(): void;
 }
 
+export const sourceDurations: Record<string, number> = {};
+export async function timed<T>(name: string, task: Promise<T>): Promise<T> {
+  const started = performance.now();
+  try {
+    return await task;
+  } finally {
+    sourceDurations[name] = Math.round(performance.now() - started);
+  }
+}
 const registry: Swr<unknown>[] = [];
-export const cacheStatuses = () => registry.map(c => c.status());
+export const cacheStatuses = () => registry.map((c) => c.status());
 
 const DISK_MAX_AGE = 24 * 3600_000; // older snapshots are ignored
-const file = (name: string) => config.NODE_ENV !== 'test' && config.CACHE_DIR && join(config.CACHE_DIR, name.replace(/[^\w-]/g, '_') + '.json');
+const file = (name: string) =>
+  config.NODE_ENV !== 'test' && config.CACHE_DIR && join(config.CACHE_DIR, name.replace(/[^\w-]/g, '_') + '.json');
 function readSnapshot<T>(name: string): { at: number; value: T } | null {
-  const f = file(name); if (!f) return null;
-  try { const s = JSON.parse(readFileSync(f, 'utf8')); return Date.now() - s.at < DISK_MAX_AGE ? s : null; } catch { return null; }
+  const f = file(name);
+  if (!f) return null;
+  try {
+    const s = JSON.parse(readFileSync(f, 'utf8'));
+    return Date.now() - s.at < DISK_MAX_AGE ? s : null;
+  } catch {
+    return null;
+  }
 }
 function writeSnapshot(name: string, at: number, value: unknown) {
-  const f = file(name); if (!f) return;
-  try { mkdirSync(config.CACHE_DIR!, { recursive: true }); writeFileSync(f + '.tmp', JSON.stringify({ at, value })); renameSync(f + '.tmp', f); } // rename = never a half-written file
-  catch (e) { log.warn('cache snapshot failed', { cache: name, error: errMsg(e) }); }
+  const f = file(name);
+  if (!f) return;
+  try {
+    mkdirSync(config.CACHE_DIR!, { recursive: true });
+    writeFileSync(f + '.tmp', JSON.stringify({ at, value }));
+    renameSync(f + '.tmp', f);
+  } catch (e) {
+    // rename = never a half-written file
+    log.warn('cache snapshot failed', { cache: name, error: errMsg(e) });
+  }
 }
 
 export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxStaleMs = 10 * 60_000): Swr<T> {
   const snap = config.NODE_ENV === 'test' ? null : readSnapshot<T>(name);
-  let value: T | undefined = snap?.value, at = snap?.at ?? 0, fromDisk = !!snap, inflight: Promise<T> | null = null, lastError: string | null = null, savedAt = 0;
+  let value: T | undefined = snap?.value,
+    at = snap?.at ?? 0,
+    inflight: Promise<T> | null = null,
+    lastError: string | null = null,
+    savedAt = 0;
 
-  let retryAt = 0;
-  const refresh = (): Promise<T> => inflight ??= Promise.resolve().then(async () => {
-    const t0 = Date.now();
-    try {
-      const v = await load();
-      value = v; at = Date.now(); lastError = null; fromDisk = false; retryAt = 0;
-      log.debug('cache refreshed', { cache: name, ms: at - t0 });
-      if (at - savedAt > 60_000) {
-        const timestamp = savedAt = at;
-        setImmediate(() => writeSnapshot(name, timestamp, v));
+  let retryAt = 0,
+    durationMs: number | null = null;
+  const refresh = (): Promise<T> =>
+    (inflight ??= Promise.resolve().then(async () => {
+      const t0 = Date.now();
+      try {
+        const v = await load();
+        value = v;
+        at = Date.now();
+        lastError = null;
+        retryAt = 0;
+        log.debug('cache refreshed', { cache: name, ms: at - t0 });
+        if (at - savedAt > 60_000) {
+          const timestamp = (savedAt = at);
+          setImmediate(() => writeSnapshot(name, timestamp, v));
+        }
+        return v;
+      } catch (e) {
+        retryAt = Date.now() + Math.min(ttlMs, 30_000);
+        lastError = errMsg(e);
+        log.warn('cache refresh failed', { cache: name, error: lastError });
+        throw e;
+      } finally {
+        durationMs = Date.now() - t0;
+        inflight = null;
       }
-      return v;
-    } catch (e) {
-      retryAt = Date.now() + Math.min(ttlMs, 30_000);
-      lastError = errMsg(e); log.warn('cache refresh failed', { cache: name, error: lastError });
-      throw e;
-    } finally { inflight = null; }
-  });
+    }));
 
   const c: Swr<T> = {
     // Optional feeds can join a later response. Don't block on a miss or retry on every poll.
@@ -61,7 +109,7 @@ export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxS
       const age = Date.now() - at;
       if (value !== undefined && age < ttlMs) return { value, ageMs: age, stale: false };
       if (!inflight && Date.now() >= retryAt) c.warm();
-      if (value !== undefined && (age < maxStaleMs || fromDisk)) return { value, ageMs: age, stale: true };
+      if (value !== undefined) return { value, ageMs: age, stale: true, expired: age >= maxStaleMs };
     },
     async get() {
       const cached = c.read();
@@ -69,8 +117,11 @@ export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxS
       const v = await refresh();
       return { value: v, ageMs: 0, stale: false };
     },
-    status: () => ({ name, ageMs: at ? Date.now() - at : null, refreshing: !!inflight, lastError }),
-    warm: () => { refresh().catch(() => {}); },
+    peek: () => value,
+    status: () => ({ name, durationMs, ageMs: at ? Date.now() - at : null, refreshing: !!inflight, lastError }),
+    warm: () => {
+      refresh().catch(() => {});
+    },
   };
   registry.push(c as Swr<unknown>);
   return c;
@@ -80,7 +131,18 @@ export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxS
 export function ttlMap<V>(ttlMs: number, max = 500) {
   const m = new Map<string, { v: V; exp: number }>();
   return {
-    get(k: string) { const e = m.get(k); if (!e) return undefined; if (e.exp < Date.now()) { m.delete(k); return undefined; } return e.v; },
-    set(k: string, v: V) { if (m.size >= max) m.delete(m.keys().next().value!); m.set(k, { v, exp: Date.now() + ttlMs }); },
+    get(k: string) {
+      const e = m.get(k);
+      if (!e) return undefined;
+      if (e.exp < Date.now()) {
+        m.delete(k);
+        return undefined;
+      }
+      return e.v;
+    },
+    set(k: string, v: V) {
+      if (m.size >= max) m.delete(m.keys().next().value!);
+      m.set(k, { v, exp: Date.now() + ttlMs });
+    },
   };
 }

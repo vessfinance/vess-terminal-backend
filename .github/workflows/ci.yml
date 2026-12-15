@@ -1,0 +1,29 @@
+name: Vess checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - run: npm run test:anvil
+      - name: Borrow and repay on an Ethereum fork
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          FORK_RPC_URL: ${{ secrets.FORK_RPC_URL }}
+        run: npm run test:fork

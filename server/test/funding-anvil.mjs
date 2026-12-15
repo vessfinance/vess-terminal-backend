@@ -1,4 +1,4 @@
-// Standalone integration test. Install ethers and solc into a scratch directory (see server/README).
+// Run from the root with npm run test:anvil.
 // Three independent local chains with simulated exchanges, quotes and bridge relayer.
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -94,7 +94,7 @@ try {
     }
     assert.equal(path, '/quote');
     assert.ok([receiver, owner].includes(args.toAddress));
-    return { tool: 'fixture', action: { fromAddress: owner, toAddress: args.toAddress, fromChainId: args.fromChain,
+    return { tool: 'fixture', action: { slippage:0.005, fromAddress: owner, toAddress: args.toAddress, fromChainId: args.fromChain,
       toChainId: args.toChain, fromToken: source, toToken: { address: args.toToken, decimals: 6 }, fromAmount: args.fromAmount },
       estimate: { approvalAddress: router.target, toAmount: String(input - fee), toAmountMin: String(input - fee) },
       transactionRequest: { chainId: 8453, to: router.target, from: owner, value: '0x0',
@@ -104,7 +104,7 @@ try {
   const localStorage = { setItem(k, v) { cache.set(k, v); }, getItem(k) { return cache.get(k) ?? null; } };
   const boot = () => runInNewContext(readFileSync(new URL('../../funding.js', import.meta.url), 'utf8') +
     '\n({Funding, fund, fundAction, checkFunding})', {
-      $, ethers, window: { ethereum }, walletProvider: () => ethereum, account: owner, FORK: 0, busy: false, batch: null, sw: { chains: [chain] }, isPool: () => false, selRow: () => null, lifi, LIFI_INTEGRATOR: 'vess',
+      $, ethers, features:{}, withRpc:(id,fn)=>fn(id===8453?src:dst), window: { ethereum }, walletProvider: () => ethereum, account: owner, FORK: 0, busy: false, batch: null, sw: { chains: [chain] }, isPool: () => false, selRow: () => null, lifi, LIFI_INTEGRATOR: 'vess',
       localStorage, setTimeout() {}, clearTimeout() {}, isNative: () => false,
       swChain: async id => assert.equal(id, 8453), chainOf: () => chain, signer: async () => user, money: String, esc: String,
       ERC20: Token.abi.filter(i => ['balanceOf', 'approve', 'allowance'].includes(i.name)),
@@ -238,7 +238,7 @@ try {
         amount: '25', fee: '1', batch_status: 'Settled', subaccount_id: 7 }] };
     }};
     const config = { diamondAddress: relay.target, metamask: { rpcUrls: [p._getConnection().url] } };
-    const context = { $, ethers, account: address, window: { ethereum: provider }, walletProvider: () => provider, FORK: 0, clearTimeout, setTimeout() {},
+    const context = { $, ethers, features:{}, withRpc:(id,fn)=>fn(id===8453?src:p), account: address, window: { ethereum: provider }, walletProvider: () => provider, FORK: 0, clearTimeout, setTimeout() {},
       HL: venueHL, OPTV: venueDerive, HL_BRIDGE: bridge, deriveSession: async () => null, signer: async () => recipient,
       swChain: async () => {}, chainOf: id => id === 8453 ? { metamask: { rpcUrls: [src._getConnection().url] } } : config,
       isNative: () => false, sw: { chains: [config] }, ERC20: Token.abi.filter(i => ['balanceOf','approve','allowance'].includes(i.name)),
@@ -259,7 +259,7 @@ try {
     const expected = String(net - fee);
     const plan = { source: collateral, target: source, receiver: address, owner: address, input: payout.net, minimum: '1', router: relay.target };
     const q = { transactionRequest: tx, estimate: { toAmount: expected, toAmountMin: expected, approvalAddress: relay.target },
-      action: { fromAddress: address, toAddress: address, fromChainId: collateral.chainId, toChainId: 8453,
+      action: { slippage:0.005, fromAddress: address, toAddress: address, fromChainId: collateral.chainId, toChainId: 8453,
         fromAmount: payout.net, fromToken: collateral, toToken: source } };
     const routed = await Funding.execute({ plan, q, at: Date.now() }, () => {});
     await routed.wait();

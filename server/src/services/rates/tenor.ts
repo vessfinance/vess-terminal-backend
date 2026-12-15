@@ -16,12 +16,14 @@ const tenor = <T>(path: string) => fetchJson<{ data: T }>(`${TENOR_API}${path}`,
 
 export async function fixedRates(): Promise<FixedRow[]> {
   const out: FixedRow[] = [];
+  let successful=0;
   await Promise.all(Object.entries(TENOR_CHAINS).map(async ([id, name]) => {
     const markets = await tenor<TMarket[]>(`/v1/markets?chain_id=${id}`);
     // 4 in flight (keyless burst limit is 25/s across all chains); a market that errors is skipped, not fatal
     await mapLimit(markets, 4, async m => {
       let ts: TMaturity[] | { maturities: TMaturity[] };
       try { ts = await tenor(`/v1/markets/${m.market_id}/term-structure?chain_id=${id}`); } catch { return; }
+      successful++;
       const lt = m.loan_token;
       const collaterals = m.collaterals.filter(c => !/-collat$/i.test(c.token.symbol) && c.token.address.toLowerCase() !== lt.address.toLowerCase())
         .map(c => ({ ...tok(c.token), lltv: +c.lltv }));
@@ -34,5 +36,6 @@ export async function fixedRates(): Promise<FixedRow[]> {
       }
     });
   }));
+  if(!successful) throw Error('Tenor term structures unavailable');
   return out;
 }

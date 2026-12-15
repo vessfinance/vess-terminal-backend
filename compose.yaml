@@ -1,0 +1,11 @@
+services:
+  vess:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "3000:3000"
+    volumes:
+      - vess-cache:/app/.cache
+volumes:
+  vess-cache:

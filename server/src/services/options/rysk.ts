@@ -1,3 +1,6 @@
+import { fetchJson } from '../../lib/http.js';
+import { z } from 'zod';
+import { config } from '../../config.js';
 import { swr } from '../../lib/cache.js';
 import type { RyskMarket } from '../../types.js';
 
@@ -55,13 +58,13 @@ export function parseRyskMarkets(serverAssets: Assets, serverInventory: Inventor
 }
 
 async function ryskData<T>(path: 'assets' | 'inventory'): Promise<T> {
-  const response = await fetch(`https://v12.rysk.finance/api/${path}`, { signal: AbortSignal.timeout(12_000) });
-  if (!response.ok) throw new Error(`Rysk ${path} returned ${response.status}`);
-  return response.json() as Promise<T>;
+  const entries = z.record(z.string(),z.looseObject({combinations:z.record(z.string(),z.looseObject({products:z.array(z.looseObject({}))}))}));
+  const assets = z.record(z.string(),z.array(z.looseObject({address:z.string(),symbol:z.string()})));
+  return fetchJson<T>('https://v12.rysk.finance/api/'+path,{schema:path==='assets'?assets:entries});
 }
 
 // A strike from an old snapshot can become a restricted custom strike as spot moves.
-export const ryskCache = swr('options:rysk-inventory', 30_000, async () => {
+export const ryskCache = swr('options:rysk-inventory', config.RYSK_TTL_MS, async () => {
   const [assets, inventory] = await Promise.all([ryskData<Assets>('assets'), ryskData<Inventory>('inventory')]);
   const rows = parseRyskMarkets(assets, inventory);
   if (!rows.length) throw new Error('No active Rysk markets');

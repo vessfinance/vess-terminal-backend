@@ -10,7 +10,7 @@ const target = { ...usdc, chainId: 1337, address: '0xaf88d065e77c8cc2239327c5edb
 const plan = { owner, receiver: owner, router, source: usdc, target, minimum: '5000000', input: '10000000' };
 const quote = {
   transactionRequest: { chainId: 8453, from: owner, to: router, data: '0x12345678', value: '0x0' },
-  action: { fromChainId: 8453, toChainId: 1337, fromAddress: owner, toAddress: owner, fromToken: usdc, toToken: target, fromAmount: plan.input },
+  action: { slippage:0.005, fromChainId: 8453, toChainId: 1337, fromAddress: owner, toAddress: owner, fromToken: usdc, toToken: target, fromAmount: plan.input },
   estimate: { approvalAddress: router, toAmount: '9900000', toAmountMin: '9800000' },
 };
 const job = { kind: 'hl', hash, owner, receiver: owner, target, from: 8453, floor: '9800000', at: Date.now() };

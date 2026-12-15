@@ -5,8 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 const script = (name: string) => readFileSync(new URL('../../' + name, import.meta.url), 'utf8');
 const owner = '0x' + '11'.repeat(20);
 function snapshot(time: number, ...coins: string[]) {
-  return { time, marginSummary: { accountValue: '500' }, withdrawable: '375',
-    assetPositions: coins.map(coin => ({ position: { coin, leverage: { value: 2 }, szi: '1' } })) };
+  return {
+    time,
+    marginSummary: { accountValue: '500' },
+    withdrawable: '375',
+    assetPositions: coins.map((coin) => ({ position: { coin, leverage: { value: 2 }, szi: '1' } })),
+  };
 }
 
 function screen() {
@@ -17,16 +21,48 @@ function screen() {
   }
   const read = vi.fn(async (dex: string): Promise<unknown> => snapshot(1, dex ? dex + ':SP500' : 'ETH'));
   const orders = vi.fn(async (): Promise<unknown> => [{ coin: 'ETH', oid: 1 }]);
-  const ui = runInNewContext(script('perps.js') + '\n({ pp, loadUser, hlPositions, renderPositions2 })', {
-    document: { body: { dataset: { view: 'home' } }, querySelectorAll: () => [], addEventListener() {} },
-    VENUES: {}, $, clearInterval, account: owner, busy: false, esc: String, money: String, pct: String,
-    fetch: () => new Promise(() => {}), AbortSignal, setTimeout: (fn: () => void) => fn(),
-    HL: { info: ({ type, dex }: { type: string; dex?: string }) =>
-      type === 'clearinghouseState' ? read(dex || '') : orders() },
-  });
+  const gmxPositions = vi.fn(),
+    gnsPositions = vi.fn(),
+    arbUsdc = vi.fn();
+  const ui = runInNewContext(
+    script('perps.js') + '\n({ pp, onWs, loadUser, loadPools, hlPositions, renderPositions2 })',
+    {
+      document: { body: { dataset: { view: 'home' } }, querySelectorAll: () => [], addEventListener() {} },
+      gmxPositions,
+      gnsPositions,
+      arbUsdc,
+      VENUES: { gmx: { name: 'GMX' }, gtrade: { name: 'gTrade' } },
+      $,
+      clearInterval,
+      account: owner,
+      busy: false,
+      esc: String,
+      money: String,
+      pct: String,
+      fetch: () => new Promise(() => {}),
+      AbortSignal,
+      setTimeout: (fn: () => void) => fn(),
+      HL: {
+        info: ({ type, dex }: { type: string; dex?: string }) =>
+          type === 'clearinghouseState' ? read(dex || '') : orders(),
+      },
+    },
+  );
   ui.pp.userFor = owner;
   ui.pp.agg = { rows: [] };
-  return { ...ui, $, read, orders, draw() { ui.renderPositions2(); return $('ppRows').innerHTML; } };
+  return {
+    ...ui,
+    $,
+    read,
+    orders,
+    gmxPositions,
+    gnsPositions,
+    arbUsdc,
+    draw() {
+      ui.renderPositions2();
+      return $('ppRows').innerHTML;
+    },
+  };
 }
 
 describe('Hyperliquid position updates', () => {
@@ -57,7 +93,7 @@ describe('Hyperliquid position updates', () => {
     expect(w.draw()).toContain('SP500');
     expect(w.$('ppSync').textContent).toContain('xyz');
     expect(w.pp.orders).toHaveLength(1);
-    w.read.mockImplementation(async (dex: string) => dex ? snapshot(3) : snapshot(3, 'ETH', 'BTC'));
+    w.read.mockImplementation(async (dex: string) => (dex ? snapshot(3) : snapshot(3, 'ETH', 'BTC')));
     w.orders.mockResolvedValue([]);
     await w.loadUser();
     expect(w.draw()).not.toContain('SP500');
@@ -85,7 +121,11 @@ describe('Hyperliquid position updates', () => {
   it('shares slow polls and ignores a superseded response or a previous session', async () => {
     const w = screen();
     let resolve!: (state: unknown) => void;
-    w.read.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    w.read.mockReturnValueOnce(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    );
     const slow = Promise.all([w.loadUser(false), w.loadUser(false)]);
     await w.loadUser(true);
     expect(w.read).toHaveBeenCalledTimes(2);
@@ -101,8 +141,49 @@ describe('Hyperliquid position updates', () => {
 
   it('rejects HTTP errors even if they contain valid JSON', async () => {
     const hl = runInNewContext(script('hl.js') + '\nwindow.HL', {
-      window: { ethers: {} }, fetch: async () => new Response('[]', { status: 429 }),
+      window: { ethers: {} },
+      fetch: async () => new Response('[]', { status: 429 }),
     });
     await expect(hl.info({ type: 'frontendOpenOrders' })).rejects.toThrow('429');
   });
+});
+
+it('streams account updates only for the current owner, confirms removals and suppresses redundant polls', async () => {
+  const w = screen();
+  await w.loadUser();
+  w.pp.dst[''] = snapshot(1);
+  const send = (user: string, time: number, ...coins: string[]) =>
+    w.onWs({
+      channel: 'allDexsClearinghouseState',
+      data: { user, clearinghouseStates: [['', snapshot(time, ...coins)]] },
+    });
+  send(owner, 2, 'BTC');
+  expect(w.draw()).toContain('BTC');
+  send('0x' + '33'.repeat(20), 3, 'SOL');
+  send(owner, 1, 'SOL');
+  expect(w.draw()).toContain('BTC');
+  await w.loadUser(false);
+  expect(w.read).toHaveBeenCalledTimes(1);
+  send(owner, 3);
+  expect(w.draw()).toContain('BTC');
+  send(owner, 4);
+  expect(w.hlPositions()).toEqual([]);
+});
+
+it('retains GMX only when its read fails, while gTrade updates separately', async () => {
+  const w = screen();
+  w.gmxPositions
+    .mockResolvedValueOnce({ pos: [{ v: 'gmx', n: 'BTC' }], pending: [] })
+    .mockRejectedValueOnce(Error('timeout'));
+  w.gnsPositions
+    .mockResolvedValueOnce({ pos: [], pending: [] })
+    .mockResolvedValueOnce({ pos: [{ v: 'gtrade', n: 'ETH' }], pending: [] });
+  w.arbUsdc.mockResolvedValue(50);
+  await w.loadPools(true);
+  await w.loadPools(true);
+  expect(w.pp.pool.pos).toEqual([
+    { v: 'gmx', n: 'BTC' },
+    { v: 'gtrade', n: 'ETH' },
+  ]);
+  expect(w.pp.pool.errors).toEqual(['GMX']);
 });

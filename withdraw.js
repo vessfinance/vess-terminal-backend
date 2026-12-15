@@ -47,16 +47,7 @@ const Payout = (() => {
     return ethers.parseUnits(balance, 18) / 10n ** 12n;
   }
 
-  async function providerCall(id, run) {
-    const urls = chainOf(id)?.metamask?.rpcUrls || [];
-    for (const url of urls.slice(0, 3)) {
-      const provider = new ethers.JsonRpcProvider(url, id, { staticNetwork: true });
-      try {
-        if (Number(await provider.send('eth_chainId', [])) === id) return await run(provider);
-      } catch { /* try another RPC */ } finally { provider.destroy(); }
-    }
-    throw Error('Unable to read ' + chainLabel(id) + '. Check again later.');
-  }
+  async function providerCall(id, run) { return withRpc(id,run); }
 
   async function submit(job, sent) {
     if (BigInt(job.input) > await available(job)) throw Error('The available balance has changed. Review a smaller withdrawal.');
@@ -200,7 +191,7 @@ async function wdTokens() {
 }
 
 async function wdNetworks() {
-  if (!sw.chains.length) sw.chains = (await lifi('/chains', { chainTypes: 'EVM' })).chains.filter(c => c.mainnet).sort((a, b) => a.name.localeCompare(b.name));
+  if (!sw.chains.length) sw.chains = supportedChains(await lifi('/chains',{chainTypes:'EVM'}));
 }
 
 async function openWithdrawal(venue, sources = []) {
@@ -293,8 +284,8 @@ async function wdCheck(manual = false) {
     wdSave(job);
     if (job.paid) {
       sw.bal = {};
-      window.homeDirty?.();
-      window.renderHome?.();
+      features.homeDirty?.();
+      features.renderHome?.();
     }
   } catch (e) { wdMessage('Payout unverified. ' + (e.shortMessage || e.message) + ' Do not resubmit.', true); }
   finally {
@@ -415,8 +406,8 @@ function restoreWithdrawal() {
   }
 }
 
-$('wdStop').onclick = () => {
-  if (wd.job?.paid || confirm('Stop monitoring? This cannot cancel a submitted withdrawal. Check your exchange before withdrawing again.')) wdClear();
+$('wdStop').onclick = async () => {
+  if (wd.job?.paid || await reviewAction('Stop monitoring?', 'The submitted withdrawal continues. Check your exchange before withdrawing again.', 'Stop monitoring')) wdClear();
 };
 $('wdClose').onclick = () => $('wdDialog').close();
 $('wdDialog').oncancel = e => { if (wd.locked) e.preventDefault(); };

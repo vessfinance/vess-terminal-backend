@@ -10,11 +10,7 @@ const optIndexPx = () => optRows().find(r => r.idx)?.idx;
 const ladderOpen = () => document.body.dataset.view === 'options' && ['#options', '#options/ladder'].includes(location.hash);
 const ryskType = () => location.hash === '#options/puts' ? 'put' : 'call';
 
-async function marketJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
-  if (!response.ok) throw new Error(`Market data unavailable (${response.status})`);
-  return response.json();
-}
+async function marketJson(url) { return apiJson(url); }
 
 function ryskSelect(id, values, selected, label = String) {
   const select = $(id);
@@ -132,7 +128,7 @@ function updateRyskTicket() {
   if (!t) return;
   const m = t.market, quote = t.quote, result = rysk.result;
   let order, invalid;
-  try { order = ryskOrder(t); } catch (e) { invalid = e.shortMessage || e.message; }
+  try { order = ryskOrder(t); } catch (e) { invalid = userError(e); }
   const money = n => n == null ? '—' : ryskUnits(n, 6) + ' ' + m.currency;
   $('ryskLock').textContent = order ? ryskUnits(order.amount, m.decimals) + ' ' + t.symbol : '—';
   $('ryskPremium').textContent = money(quote?.premium);
@@ -203,7 +199,7 @@ async function checkRyskFunding(t) {
       : '';
     t.approved = !t.fundingIssue && allowance >= amount;
   } catch (e) {
-    t.fundingIssue = e.shortMessage || e.message || 'Could not check your wallet balance.';
+    t.fundingIssue = userError(e) || 'Could not check your wallet balance.';
   }
   checkRyskTicket(t);
 }
@@ -225,10 +221,12 @@ async function ryskQuote(t) {
   } else t.preview = 'anonymous';
   checkRyskTicket(t);
   if (t.preview) request.taker = ethers.ZeroAddress;
+  const started=globalThis.performance?.now();
   const socket = t.socket = new WebSocket('wss://v12.rysk.finance/taker');
   const quote = await Rysk.rpc(socket, 'request', { ...request, isEIP1271: t.isEIP1271 });
   checkRyskTicket(t);
   t.quote = await Rysk.review(t.order, quote);
+  if (started!=null) measure('vess.rysk-quote',started);
   checkRyskTicket(t);
   if (!t.preview) {
     rysk.working = 'Checking balance…';
@@ -309,7 +307,7 @@ async function runRysk(t) {
     if (t.quote) await submitRysk(t);
     else await ryskQuote(t);
   } catch (e) {
-    const message = e.code === 'ACTION_REJECTED' || e.code === 4001 ? 'Wallet request cancelled.' : e.shortMessage || e.message;
+    const message = e.code === 'ACTION_REJECTED' || e.code === 4001 ? 'Wallet request cancelled.' : userError(e);
     if (/custom strikes/i.test(message)) {
       clearRyskQuote(t, 'Rysk no longer lists this strike. Choose another strike to get a quote.');
       loadRysk();
@@ -358,7 +356,7 @@ async function loadRysk() {
     if (!result.pending) {
       rysk.rows = result.rows;
       rysk.at = result.at;
-      rysk.error = '';
+      rysk.error = result.stale ? 'Showing older Rysk markets while refreshing.' : '';
     }
   } catch {
     rysk.error = 'Rysk refresh failed. Retrying…';
@@ -374,11 +372,15 @@ async function loadLadder() {
   op.loading = u;
   try {
     const [index, chain] = await Promise.allSettled([
-      marketJson('/api/options'), marketJson('/api/options?u=' + encodeURIComponent(u)),
+      op.index && !op.partial && Date.now()-op.indexAt<300000 ? op.index : marketJson('/api/options'),
+      marketJson('/api/options?u=' + encodeURIComponent(u)),
     ]);
     if (op.u !== u) return;
-    if (index.status === 'fulfilled') op.index = index.value;
-    if (chain.status === 'fulfilled' && chain.value.rows.length) op.chains.set(u, chain.value);
+    if(index.status==='fulfilled' && op.index!==index.value) {op.index=index.value; op.indexAt=Date.now();}
+    if(chain.status==='fulfilled' && chain.value.rows?.length) {
+      op.chains.set(u,chain.value);
+      syncDerive();
+    }
     const assets = op.index?.underlyings || [];
     op.partial = op.index?.errors?.derive === 'still loading';
     if (assets.length && !assets.some(a => a.u === u) && (!op.partial || !op.chains.size)) {
@@ -386,7 +388,7 @@ async function loadLadder() {
       op.sel = null;
       return loadLadder();
     }
-    op.error = !op.partial && (chain.status === 'rejected' || op.index?.errors?.derive);
+    op.error = chain.status==='rejected'||index.status==='rejected'||(!op.partial && !!chain.value.errors?.derive);
   } finally {
     if (op.loading === u) op.loading = null;
   }
@@ -395,6 +397,7 @@ async function loadLadder() {
 
 function renderOptions() {
   clearTimeout(op.timer);
+  syncDerive();
   if (ladderOpen() || document.body.dataset.view !== 'options') closeRyskTicket();
   if (document.body.dataset.view !== 'options') return;
   const ladder = ladderOpen();
@@ -419,44 +422,52 @@ function scheduleOptions() {
   if (document.body.dataset.view !== 'options') return;
   const ladder = ladderOpen();
   const waiting = ladder ? !op.chains.has(op.u) : !rysk.at;
-  const delay = waiting && !(ladder ? op.error : rysk.error) ? 400 : ladder && op.partial ? 3000 : 10000;
+  op.retries=waiting?Math.min((op.retries||0)+1,5):0;
+  const delay=waiting?Math.min(8000,500*2**(op.retries-1)):ladder&&op.partial?3000:timing.ladder;
   op.timer = setTimeout(() => {
     if (document.visibilityState === 'visible') {
       if (ladder) {
-        loadLadder();
-        if (op.sel) refreshTicker();
-        if (account && Date.now() - op.posAt > 30000) optLoadPositions().then(renderOptPositions);
+        if(op.partial || !deriveLive() || Date.now()-(op.lastContracts||0)>90000) {
+          op.lastContracts=Date.now(); loadLadder();
+        }
+        if (op.sel && !deriveLive()) refreshTicker();
+        if (account && Date.now() - op.posAt > timing.positions) optLoadPositions().then(renderOptPositions);
       } else if (!rysk.at || Date.now() - rysk.at > 30000) loadRysk();
     }
     scheduleOptions();
   }, delay);
 }
 
-const optStore = (k, v) => { try { const key = `opt-${k}:${account.toLowerCase()}`; if (v === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(v)); } catch { return null; } };
-
 async function deriveSession() {
-  const s = optStore('derive'); if (!s?.key || s.exp < Date.now() / 1000 + 3600) return null;
+  const s = tradingKey('derive'); if (!s?.key || s.exp < Date.now() / 1000 + 3600) return null;
   return { ...s, w: new ethers.Wallet(s.key) };
 }
 async function deriveSubaccount(mgr) {
   const s = await deriveSession(), h = await OPTV.deriveHeaders(account, s.w);
   const { subaccount_ids: ids = [] } = await OPTV.deriveCall('private/get_subaccounts', { wallet: account }, h);
-  for (const id of ids) { // pick the subaccount under this underlying's manager (each risk universe has its own)
-    const sa = await OPTV.deriveCall('private/get_subaccount', { subaccount_id: id }, await OPTV.deriveHeaders(account, s.w)).catch(() => null);
-    if (sa && (sa.manager_id === mgr || sa.margin_manager_id === mgr || JSON.stringify(sa).includes(`"manager_id":${mgr}`))) return { id, sa };
-  }
+  const matches=await mapBounded(ids,3,async id=>{
+    const sa=await OPTV.deriveCall('private/get_subaccount',{subaccount_id:id},await OPTV.deriveHeaders(account,s.w));
+    return sa.manager_id===mgr || sa.margin_manager_id===mgr ? {id,sa}:null;
+  });
+  if(matches.some(Boolean)) return matches.find(Boolean);
   return null;
 }
 
-async function setupDerive() {
+async function authorizeDerive(owner,address,keyExp) {
   await switchChain(1);
-  const s = await signer(), sk = ethers.Wallet.createRandom(), expiry = Math.floor(Date.now() / 1000) + 600, keyExp = Math.floor(Date.now() / 1000) + 30 * 86400, nonce = OPTV.deriveNonce();
-  const data = OPTV.deriveSessionData(sk.address, keyExp, [OPTV.DERIVE.SCOPE_TRADE_OPTION], []);
-  log('Derive: sign in your wallet to approve a trading key (options only, can\'t withdraw)…');
-  const signature = await OPTV.deriveSignAction(s, { subaccountId: 0, nonce, module: OPTV.DERIVE.SESSION, data, expiry, owner: account, signer: account });
-  await OPTV.deriveCall('private/set_session_key', { wallet: account, public_session_key: sk.address, expiry_sec: keyExp, subaccount_ids: [], protocol_scopes: ['trade:orderbook:option'],
-    offchain_scopes: ['account_info'], label: 'Vess', nonce, signer: account, signature, signature_expiry_sec: expiry, module: OPTV.DERIVE.SESSION }, await OPTV.deriveHeaders(account, s));
-  optStore('derive', { key: sk.privateKey, exp: keyExp });
+  const s=await signer(), expiry=Math.floor(Date.now()/1000)+600, nonce=OPTV.deriveNonce();
+  if(account!==owner || !same(await s.getAddress(),owner)) throw Error('Wallet changed.');
+  const data=OPTV.deriveSessionData(address,keyExp,[OPTV.DERIVE.SCOPE_TRADE_OPTION],[]);
+  const signature=await OPTV.deriveSignAction(s,{subaccountId:0,nonce,module:OPTV.DERIVE.SESSION,data,expiry,owner,signer:owner});
+  if(account!==owner) throw Error('Wallet changed.');
+  await OPTV.deriveCall('private/set_session_key',{wallet:owner,public_session_key:address,expiry_sec:keyExp,subaccount_ids:[],protocol_scopes:['trade:orderbook:option'],
+    offchain_scopes:['account_info'],label:'Vess',nonce,signer:owner,signature,signature_expiry_sec:expiry,module:OPTV.DERIVE.SESSION},await OPTV.deriveHeaders(owner,s));
+}
+async function setupDerive() {
+  const owner=account, sk=ethers.Wallet.createRandom(), exp=Math.floor(Date.now()/1000)+keyLifetime;
+  log('Approve a seven-day options key. Reloading or disconnecting removes the local key.');
+  await authorizeDerive(owner,sk.address,exp);
+  saveKey('derive',owner,sk,exp);
 }
 
 async function optSend(r, { isBuy, size, price, ioc, reduce, subaccount }) {
@@ -488,7 +499,7 @@ function renderLadder() {
   $('opDirs').innerHTML = Object.entries({ both: 'Calls & puts', C: 'Calls', P: 'Puts' }).map(([dir, label]) =>
     `<button type="button" data-dir="${dir}" class="${dir === op.dir ? 'on' : ''}">${label}</button>`).join('');
   $('opExplain').textContent = 'Derive · Select a bid to sell or an ask to buy.';
-  $('opNote').textContent = op.error ? 'Refresh failed. Retrying…' : op.partial ? 'Loading more expiries…'
+  $('opNote').textContent = deriveLive() ? 'Live · Derive' : op.error ? 'Refresh failed. Retrying…' : op.partial ? 'Loading more expiries…'
     : op.chains.has(op.u) ? 'Updated ' + new Date(op.chains.get(op.u).at).toLocaleTimeString() : '';
   if (op.sel && !rows.some(row => row.id === op.sel.id)) op.sel = null;
   renderOptChain();
@@ -546,7 +557,9 @@ function renderOptChain() {
 }
 
 async function optQuote(row) {
+  const started=performance.now();
   const t = await OPTV.deriveCall('public/get_ticker', { instrument_name: row.id });
+  measure('vess.derive-quote',started);
   const price = value => +value > 0 ? +value : null;
   return { ...row, bid: price(t.b ?? t.best_bid_price), ask: price(t.a ?? t.best_ask_price),
     bidSz: price(t.B ?? t.best_bid_amount), askSz: price(t.A ?? t.best_ask_amount), mark: +(t.M ?? t.mark_price) || row.mark };
@@ -578,7 +591,7 @@ function selectContract(row, side) {
 }
 
 function deriveReady() {
-  const session = account && optStore('derive');
+  const session = account && tradingKey('derive');
   return session?.key && session.exp > Date.now() / 1000 + 3600;
 }
 
@@ -646,7 +659,7 @@ async function deriveAction(action) {
     const result = await action();
     log(result || 'Derive is ready.', 'ok');
     await optLoadPositions();
-  } catch (e) { log(e.shortMessage || e.message, 'bad'); }
+  } catch (e) { log(userError(e), 'bad'); }
   finally {
     busy = false;
     if (ladderOpen()) { renderOptTicket(); renderOptPositions(); }
@@ -662,14 +675,14 @@ async function optLoadPositions() {
     const session = await deriveSession();
     const headers = () => OPTV.deriveHeaders(wallet, session.w);
     const { subaccount_ids: ids } = await OPTV.deriveCall('private/get_subaccounts', { wallet }, await headers());
-    for (const id of ids) {
+    await mapBounded(ids,3,async id=>{
       const result = await OPTV.deriveCall('private/get_positions', { subaccount_id: id }, await headers());
       for (const p of result.positions || []) {
         if (p.instrument_type !== 'option' || !+p.amount) continue;
         positions.push({ id: p.instrument_name, subaccount: id, amt: +p.amount, entry: p.average_price,
           mark: p.mark_price, pnl: p.unrealized_pnl == null ? null : +p.unrealized_pnl });
       }
-    }
+    });
     if (account !== wallet) return;
     op.pos = positions;
     op.posFor = wallet;
@@ -685,7 +698,7 @@ async function optClose(p) {
   const quote = await optQuote(row);
   const isBuy = p.amt < 0, price = isBuy ? quote.ask : quote.bid;
   if (!price) throw new Error('No matching quote on Derive right now.');
-  if (!confirm(`Close ${Math.abs(p.amt)} ${p.id} at $${price} on Derive?`)) return 'Close cancelled.';
+  if (!await reviewAction('Close Derive position',Math.abs(p.amt)+' '+p.id+' at $'+price+' · Reduce only, immediate or cancel. Partial fills can leave a position open.','Close position')) return 'Close cancelled.';
   return optSend(row, { isBuy, size: Math.abs(p.amt), price, ioc: true, reduce: true, subaccount: p.subaccount });
 }
 
@@ -706,6 +719,7 @@ $('opUnders').onclick = e => {
   const button = e.target.closest('[data-u]');
   if (!button) return;
   op.u = button.dataset.u;
+  syncDerive();
   op.sel = null;
   op.scrolled = false;
   renderLadder();
@@ -737,6 +751,66 @@ $('opChain').onclick = e => {
   if (matchMedia('(max-width:1100px)').matches) $('opTicket').scrollIntoView({ block: 'center' });
 };
 
-loadRysk();
-loadLadder();
-renderOptions();
+
+
+// One public feed, scoped to the visible underlying. The REST path stays available
+// during startup, connection loss, and on browsers without WebSockets.
+let deriveStream=null;
+function deriveLive() {
+  return deriveStream?.u===op.u && Date.now()-deriveStream.last<7000;
+}
+function syncDerive() {
+  const rows=ladderOpen() && document.visibilityState==='visible'?optRows():[];
+  if(deriveStream && rows.length && deriveStream.u===op.u && deriveStream.rows.size===rows.length &&
+    rows.every(row=>deriveStream.rows.has(row.id))) {
+    // REST refreshes replace objects. Retain recent streamed prices when rebinding them.
+    for(const r of rows) {
+      const previous=deriveStream.rows.get(r.id);
+      if(previous!==r && previous.liveAt>Date.now()-7000) Object.assign(r,previous);
+      deriveStream.rows.set(r.id,r);
+    }
+    return;
+  }
+  if(deriveStream) {
+    const old=deriveStream;
+    deriveStream=null;
+    clearTimeout(old.paint);
+    old.ws.close();
+  }
+  if(!rows.length || !globalThis.WebSocket) return;
+  const ws=new WebSocket('wss://api.derive.xyz/v3/ws');
+  const stream=deriveStream={ws,u:op.u,rows:new Map(rows.map(r=>[r.id,r])),last:0};
+  ws.onopen=()=>{
+    if(deriveStream!==stream) return;
+    const channels=rows.map(r=>'ticker_slim.'+r.id+'.1000');
+    ws.send(JSON.stringify({id:1,method:'subscribe',params:{channels}}));
+  };
+  ws.onclose=()=>{
+    if(deriveStream!==stream) return;
+    deriveStream=null;
+    clearTimeout(stream.paint);
+    setTimeout(syncDerive,3000);
+  };
+  ws.onmessage=event=>{
+    if(deriveStream!==stream) return;
+    let params;
+    try { params=JSON.parse(event.data).params; } catch { return; }
+    const ticker=params?.data?.instrument_ticker;
+    const row=stream.rows.get(params?.channel?.slice(12,-5));
+    if(!row || !ticker || !(Number(ticker.t)>0) || ticker.t<row.liveAt) return;
+    const num=x=>x!=null && Number.isFinite(+x)?+x:null;
+    const price=x=>num(x)>0?+x:null;
+    const o=ticker.option_pricing;
+    Object.assign(row,{liveAt:+ticker.t,bid:price(ticker.b),ask:price(ticker.a),bidSz:price(ticker.B),askSz:price(ticker.A),
+      mark:num(ticker.M),idx:num(ticker.I),iv:num(o?.i),delta:num(o?.d),gamma:num(o?.g),theta:num(o?.t),vega:num(o?.v),oi:num(ticker.stats?.oi)});
+    stream.last=Date.now();
+    stream.paint??=setTimeout(()=>{
+      stream.paint=null;
+      if(deriveStream!==stream || !ladderOpen()) return;
+      $('opSpot').textContent=op.u+' $'+optPx(optIndexPx());
+      $('opNote').textContent='Live · Derive';
+      renderOptChain();
+    },500);
+  };
+}
+document.addEventListener?.('visibilitychange',syncDerive);

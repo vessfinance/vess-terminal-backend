@@ -16,7 +16,7 @@ let pp = { coin: 'ETH', sel: { v: 'hl', id: 'ETH' }, side: 'long', type: 'market
 
 const market = (c = pp.coin) => pp.markets.find(m => m.name === c);
 const midOf = m => +pp.mids[m.name] || +m.midPx || +m.markPx;
-const agentKey = () => { try { return account && localStorage.getItem('hl-agent:' + account.toLowerCase()); } catch { return null; } };
+const agentKey = () => tradingKey('hl')?.key;
 const fmtPx = x => !isFinite(x) || x == null ? '—' : x >= 1000 ? x.toLocaleString(undefined, { maximumFractionDigits: 1 }) : x >= 1 ? x.toLocaleString(undefined, { maximumFractionDigits: 3 }) : x.toPrecision(4);
 const sgn = (x, f) => (x >= 0 ? '+' : '') + f(x);
 const yr = x => x == null ? '—' : (x >= 0 ? '' : '−') + (Math.abs(x) * 100).toFixed(2) + '%'; // yearly holding cost
@@ -43,9 +43,10 @@ function chartSrc(r) {
 
 // ---------- data ----------
 async function loadAgg() {
-  const d = await (await fetch('/api/perps')).json();
+  const d = await apiJson('/api/perps').catch(error=>{pp.marketError=true; sourceStatus(); throw error;});
+  pp.marketError=false;
   if (!d.rows) throw new Error(d.error?.message || 'No perp markets available');
-  pp.agg = d; pp.aggAt = Date.now();
+  pp.agg = d; pp.aggAt = Date.now(); sourceStatus();
   pp.gnsPairs = Object.fromEntries(d.rows.filter(r => r.v === 'gtrade').map(r => [r.id, r]));
   // first paint: Hyperliquid markets from our cached list (Hyperliquid's own API is ~1.3 s away); live data replaces it on the next tick
   if (!pp.markets.length) for (const r of d.rows) if (r.v === 'hl' && !r.dex) pp.markets.push({ name: r.id, i: r.a, dex: '', szDecimals: r.sz, maxLeverage: r.lev, onlyIsolated: r.iso,
@@ -114,6 +115,8 @@ async function loadUser(force = true) {
   }
 
   for (const d of hlDexes()) {
+    if(!force && Date.now()-(sync.streamAt?.get(d)||0)<12000) continue;
+    if(!force && d && !pp.dst[d]?.assetPositions?.length && !aggRows().some(row=>row.dex===d) && d!==dex) continue;
     const previous = pp.dst[d];
     const snapshot = async () => {
       const state = await info('clearinghouseState', d);
@@ -132,6 +135,7 @@ async function loadUser(force = true) {
       }
       return next;
     }, state => {
+      if(state.time < pp.dst[d]?.time) return;
       pp.dst[d] = state;
       if (!d) pp.st = state;
     }, force));
@@ -158,11 +162,25 @@ async function loadPools(force) {
   if (!account || (!force && Date.now() - pp.pool.at < 12e3)) return;
   const owner = account;
   pp.pool.at = Date.now();
+  pp.pool.loading=true;
+  const read=pp.pool.read=Symbol();
   const all = pp.agg?.gmxAll || {}, priceOf = s => aggRows().find(r => r.s === s && r.v === 'gmx')?.px || aggRows().find(r => r.s === s)?.px || 0;
-  const [g, t, usdc] = await Promise.all([gmxPositions(account, all, priceOf).catch(() => ({ pos: [], pending: [] })),
-    gnsPositions(account, pp.gnsPairs || {}, (s, p) => p.px).catch(() => ({ pos: [], pending: [] })), arbUsdc(account).catch(() => null)]);
-  if (owner !== account) return;
-  pp.pool = { ...pp.pool, pos: [...g.pos, ...t.pos], pending: [...g.pending, ...t.pending], usdc };
+  const pool=pp.pool;
+  const results=await Promise.allSettled([gmxPositions(owner,all,priceOf),gnsPositions(owner,pp.gnsPairs||{},(s,p)=>p.px),arbUsdc(owner)]);
+  if(account!==owner || pp.pool!==pool || pool.read!==read) return;
+  const errors=[];
+  const retained=(i,venue)=>{
+    const result=results[i];
+    if(result.status==='fulfilled' && Array.isArray(result.value?.pos) && Array.isArray(result.value.pending)) return result.value;
+    errors.push(venue==='gmx'?'GMX':'gTrade');
+    return {pos:pool.pos.filter(p=>p.v===venue),pending:pool.pending.filter(p=>p.v===venue)};
+  };
+  const g=retained(0,'gmx'),t=retained(1,'gtrade');
+  if(results[2].status==='rejected') errors.push('Arbitrum balance');
+  pp.pool={at:Date.now(),errors,pos:[...g.pos,...t.pos],pending:[...g.pending,...t.pending],usdc:results[2].value??pool.usdc};
+}
+function refreshFailed(error) {
+  log('Position refresh delayed. Retrying. '+userError(error),'warn');
 }
 // Orders carry the builder code only once the builder address qualifies (≥100 USDC) and the user approved its fee;
 // until then trading still works, Vess just earns nothing on it.
@@ -172,7 +190,7 @@ async function checkBuilder() {
   if (!pp.builderOk) console.warn('[Vess] builder', BUILDER, 'has < 100 USDC on Hyperliquid: orders go out without the builder code');
 }
 const useBuilder = () => pp.builderOk && pp.approved >= BUILDER_F;
-const ready = () => !!account && pp.agentOk && (!pp.builderOk || pp.approved >= BUILDER_F);
+const ready = () => !!account && pp.agentOk && !!agentKey() && (!pp.builderOk || pp.approved >= BUILDER_F);
 
 async function tick() {
   if (document.body.dataset.view !== 'perps' || document.visibilityState !== 'visible') return;
@@ -202,15 +220,16 @@ async function enableTrading() {
       await HL.exchange(a, a.nonce, await HL.signUser(walletProvider(), account, a));
       pp.approved = BUILDER_F;
     }
-    if (!pp.agentOk) {
-      log('Approve a trading key for Vess in your wallet (one time). It can place orders but never withdraw…');
-      const w = ethers.Wallet.createRandom(), a = { type: 'approveAgent', agentAddress: w.address.toLowerCase(), agentName: 'Vess', nonce: Date.now() };
+    if (!pp.agentOk || !agentKey()) {
+      const owner=account, exp=Math.floor(Date.now()/1000)+keyLifetime;
+      log('Approve a seven-day Vess key. Reloading or disconnecting removes it locally. It can place orders but never withdraw…');
+      const w = ethers.Wallet.createRandom(), a = { type: 'approveAgent', agentAddress: w.address.toLowerCase(), agentName:'Vess valid_until '+(exp*1000), nonce: Date.now() };
       await HL.exchange(a, a.nonce, await HL.signUser(walletProvider(), account, a));
-      try { localStorage.setItem('hl-agent:' + account.toLowerCase(), w.privateKey); } catch { throw new Error('This browser blocks local storage, so the trading key can\'t be kept.'); }
+      saveKey('hl',owner,w,exp);
       pp.agentOk = true;
     }
     log('Trading enabled. Orders now go through without wallet pop-ups.', 'ok');
-  } catch (e) { log(hlError(e.shortMessage || e.message), 'bad'); }
+  } catch (e) { log(hlError(userError(e)), 'bad'); }
   busy = false; renderPerps();
 }
 
@@ -230,7 +249,7 @@ async function placeOrder() {
     const st = (await l1(a)).data.statuses[0];
     log(st.filled ? `Filled ${st.filled.totalSz} ${m.name} at $${fmtPx(+st.filled.avgPx)}.` : st.resting ? `Limit order placed (#${st.resting.oid}).` : st.error ? hlError(st.error) : JSON.stringify(st), st.error ? 'bad' : 'ok');
   } catch (e) { log(hlError(e.message), 'bad'); }
-  busy = false; await loadUser().catch(() => {}); renderPerps();
+  busy = false; await loadUser().catch(refreshFailed); renderPerps();
 }
 
 async function closePerp(p) {
@@ -243,12 +262,12 @@ async function closePerp(p) {
     const st = (await l1(a)).data.statuses[0];
     log(st.filled ? `Closed ${st.filled.totalSz} ${p.coin} at $${fmtPx(+st.filled.avgPx)}.` : 'Close sent.', 'ok');
   } catch (e) { log(hlError(e.message), 'bad'); }
-  busy = false; await loadUser().catch(() => {}); renderPerps();
+  busy = false; await loadUser().catch(refreshFailed); renderPerps();
 }
 async function cancelOrder(o) {
   try { await l1({ type: 'cancel', cancels: [{ a: market(o.coin).i, o: o.oid }] }); log(`Cancelled ${o.coin} order #${o.oid}.`, 'ok'); }
   catch (e) { log(e.message, 'bad'); }
-  await loadUser().catch(() => {}); renderPerps();
+  await loadUser().catch(refreshFailed); renderPerps();
 }
 // HIP-3 dexes have their own margin. sendAsset moves USDC between the main perp account and a dex (wallet signature, no gas).
 async function moveUsdc(toDex) {
@@ -262,8 +281,8 @@ async function moveUsdc(toDex) {
     const a = { type: 'sendAsset', destination: account.toLowerCase(), sourceDex: from, destinationDex: to, token: HL_USDC, amount: String(amt), fromSubAccount: '', nonce: Date.now() };
     await HL.exchange(a, a.nonce, await HL.signUser(walletProvider(), account, a));
     log(`Moved ${amt} USDC.`, 'ok');
-  } catch (e) { log(e.shortMessage || e.message, 'bad'); }
-  busy = false; await loadUser().catch(() => {}); renderPerps();
+  } catch (e) { log(userError(e), 'bad'); }
+  busy = false; await loadUser().catch(refreshFailed); renderPerps();
 }
 
 // Deposit: native USDC on Arbitrum sent to Hyperliquid's bridge is credited to the sender in about a minute.
@@ -279,7 +298,7 @@ async function depositHL() {
     if (have < v) throw new Error(`You have ${ethers.formatUnits(have, 6)} USDC on Arbitrum, not ${amt}.`);
     await send(`Deposit ${amt} USDC to Hyperliquid`, t, 'transfer', [HL_BRIDGE, v]);
     log('Deposit sent. It shows up on Hyperliquid in about a minute.', 'ok');
-  } catch (e) { log(e.shortMessage || e.message, 'bad'); }
+  } catch (e) { log(userError(e), 'bad'); }
   busy = false; renderPerps();
 }
 
@@ -296,33 +315,38 @@ async function poolOrder() {
   try {
     await (r.v === 'gmx' ? gmxOpen : gnsOpen)(r, { long, usd, lev, slip: pp.pslip });
     log(`Order sent. ${VENUES[r.v].name}'s keeper fills it at the oracle price in a few seconds.`, 'ok');
-    setTimeout(() => loadPools(true).then(() => renderPerps()), 6000);
-  } catch (e) { log(e.shortMessage || e.message, 'bad'); }
-  busy = false; await loadPools(true).catch(() => {}); renderPerps();
+    setTimeout(() => loadPools(true).then(() => renderPerps()).catch(refreshFailed), 6000);
+  } catch (e) { batch=null; log(userError(e), 'bad'); }
+  busy = false; await loadPools(true).catch(refreshFailed); renderPerps();
 }
 async function poolClose(p) {
   busy = true; renderPerps();
   try { await (p.v === 'gmx' ? gmxClose(p, { slip: pp.pslip }) : gnsClose(p)); log(`Close sent. The keeper settles it in a few seconds; USDC comes back to your wallet.`, 'ok');
-    setTimeout(() => loadPools(true).then(() => renderPerps()), 6000); }
-  catch (e) { log(e.shortMessage || e.message, 'bad'); }
-  busy = false; await loadPools(true).catch(() => {}); renderPerps();
+    setTimeout(() => loadPools(true).then(() => renderPerps()).catch(refreshFailed), 6000); }
+  catch (e) { log(userError(e), 'bad'); }
+  busy = false; await loadPools(true).catch(refreshFailed); renderPerps();
 }
 
 // ---------- live data: Hyperliquid websocket (trades, candles) + book polling ----------
 let ws = null, wsSubs = [], wsPing = null;
-// Hyperliquid's websocket only pushes full l2Book snapshots every ~7 s (measured), while POST /info l2Book is fresh every
-// call, so the book polls once a second (weight 2 → 120/min, well inside the 1200/min per-IP budget); trades + candles stream.
-const subsFor = () => { const c = chartSrc(selRow() || {})?.hl; return c ? [...(isHl(selRow()) ? [{ type: 'trades', coin: c }] : []), { type: 'candle', coin: c, interval: pp.tf }] : []; };
+const subsFor=()=>{
+  const row=selRow(), coin=row && chartSrc(row)?.hl;
+  const subs=account?[{type:'allDexsClearinghouseState',user:account.toLowerCase()}]:[];
+  if(coin) subs.push({type:'candle',coin,interval:pp.tf});
+  if(isHl(row)) subs.push({type:'trades',coin:row.id},{type:'l2Book',coin:row.id});
+  return subs;
+};
 let bookTimer = null, bookBusy = false, bookN = 0;
 async function pollBook() {
   const r = selRow();
   if (bookBusy || document.visibilityState !== 'visible' || !r || isPool(r)) return;
+  if(isHl(r) && pp.streamCoin===r.id && Date.now()-pp.bookAt<8000) return;
   if (!isHl(r) && bookN++ % 2) return; // other venues: every 2 s
   bookBusy = true; const key = r.v + r.id;
   try {
     const b = isHl(r) ? (await HL.info({ type: 'l2Book', coin: r.id }))?.levels : await extBook(r);
     if (b && key === pp.sel.v + pp.sel.id) { pp.book = b; if (!bookRaf) bookRaf = requestAnimationFrame(() => { bookRaf = 0; renderBook(); renderTicket(); }); }
-  } catch {} finally { bookBusy = false; }
+  } catch (error) { console.warn('Order book delayed',userError(error)); } finally { bookBusy = false; }
 }
 function wsSync() {
   const want = document.body.dataset.view === 'perps' ? subsFor() : [], k = s => JSON.stringify(s);
@@ -330,7 +354,7 @@ function wsSync() {
   if (!ws) {
     ws = new WebSocket('wss://api.hyperliquid.xyz/ws'); wsSubs = [];
     ws.onopen = () => wsSync();
-    ws.onmessage = e => onWs(JSON.parse(e.data));
+    ws.onmessage = e => {if(e.target!==ws) return; try { onWs(JSON.parse(e.data)); } catch (error) { console.warn('Invalid market update',error); }};
     ws.onclose = () => { ws = null; clearInterval(wsPing); setTimeout(wsSync, 2000); }; // reconnect while on Perps
     wsPing = setInterval(() => ws?.readyState === 1 && ws.send('{"method":"ping"}'), 45e3);
     return;
@@ -343,7 +367,28 @@ function wsSync() {
 let bookRaf = 0;
 function onWs(msg) {
   const d = msg.data, r = selRow(), src = r && chartSrc(r);
-  if (msg.channel === 'trades' && isHl(r) && d[0]?.coin === r.id) {
+  if(msg.channel==='l2Book' && isHl(r) && d.coin===r.id && d.levels?.length===2) {
+    pp.book=d.levels; pp.streamCoin=d.coin; pp.bookAt=Date.now();
+    if(!bookRaf) bookRaf=requestAnimationFrame(()=>{bookRaf=0; renderBook(); renderTicket();});
+  } else if(msg.channel==='allDexsClearinghouseState' && account && d.user?.toLowerCase()===account.toLowerCase() && pp.sync) {
+    const sync=pp.sync;
+    sync.streamAt??=new Map(); sync.missing??=new Map();
+    for(const [dex,state] of d.clearinghouseStates) {
+      const previous=pp.dst[dex];
+      if(!Array.isArray(state?.assetPositions) || !Number.isFinite(state.time) || state.time<previous?.time ||
+        state.marginSummary?.accountValue==null || !state.assetPositions.every(x=>x?.position?.coin && typeof x.position.szi==='string' && x.position.leverage)) continue;
+      // Require another snapshot to confirm a removal, just as in the REST path.
+      const missing=previous?.assetPositions.filter(x=>!state.assetPositions.some(y=>y.position.coin===x.position.coin)).map(x=>x.position.coin).join(',');
+      if(missing && sync.missing.get(dex)!==missing) {sync.missing.set(dex,missing); continue;}
+      sync.missing.delete(dex);
+      sync.pending.delete('positions:'+dex);
+      sync.failed.delete('positions:'+dex);
+      sync.streamAt.set(dex,Date.now());
+      pp.dst[dex]=state;
+      if(!dex) pp.st=state;
+    }
+    if(document.body.dataset.view==='perps'){renderPositions2(); if(isHl(r)) renderTicket();}
+  } else if (msg.channel === 'trades' && isHl(r) && d[0]?.coin === r.id) {
     pp.trades = [...d.slice().reverse(), ...pp.trades].slice(0, 60); pp.last = +d.at(-1).px;
     $('ppPrice').textContent = '$' + fmtPx(pp.last); if (pp.bookTab === 'trades') renderBook();
   }
@@ -358,7 +403,16 @@ const vbar = k => ({ time: Math.floor(k.t / 1000), value: +k.v, color: +k.c >= +
 const decOf = px => Math.max(0, Math.min(6, 4 - Math.floor(Math.log10(px || 1)))); // 5 significant figures
 const dec = m => m.szDecimals != null ? Math.max(0, Math.min(6 - m.szDecimals, 4 - Math.floor(Math.log10(+m.markPx || 1)))) : decOf(m.px);
 const localT = t => new Date(t * 1000);
+let chartLoading=false;
 function ensureChart() {
+  if (!window.LightweightCharts && !chartLoading) {
+    chartLoading=true;
+    const script=document.createElement('script');
+    script.src='/charts.js';
+    script.onload=()=>renderPerps();
+    script.onerror=()=>{chartLoading=false; log('Chart library unavailable.','warn');};
+    document.head.append(script);
+  }
   if (tv || !window.LightweightCharts) return;
   tv = LightweightCharts.createChart($('ppTv'), {
     autoSize: true, layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#acb3b0', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 },
@@ -402,8 +456,8 @@ async function loadChart(r) {
 function renderPerps(fromTick) {
   $('poolPayout').hidden = !account || !isPool(selRow());
   if (document.body.dataset.view !== 'perps') { clearInterval(pp.timer); pp.timer = null; clearInterval(bookTimer); bookTimer = null; wsSync(); return; }
-  if (!pp.timer) { pp.timer = setInterval(tick, 4000); tick(); }
-  if (!bookTimer) { bookTimer = setInterval(pollBook, 1000); pollBook(); }
+  if (!pp.timer) { pp.timer = setInterval(tick,timing.account); tick(); }
+  if (!bookTimer) { bookTimer = setInterval(pollBook,timing.book); pollBook(); }
   renderPositions2();
   const r = selRow();
   if (!r) { $('ppStats').innerHTML = '<dd class="muted">Loading markets…</dd>'; return; }
@@ -607,17 +661,19 @@ function renderPositions2() {
   const pos = hlPositions(), avail = hlAvail(''), pools = pp.pool.pos, pend = pp.pool.pending;
   const failed = pp.sync?.failed || new Set();
   const delayed = [...failed].filter(key => key.startsWith('positions:')).map(key => key.slice(10) || 'main');
-  const ordersDelayed = [...failed].some(key => key.startsWith('orders:'));
-  const loading = hlDexes().some(d => !pp.dst[d]);
+  const ordersDelayed = pp.pool.errors?.length || [...failed].some(key => key.startsWith('orders:'));
+  const loading = pp.pool.loading || hlDexes().some(d => !pp.dst[d]);
   const loadingOrders = !pp.sync?.orders[''] || !pp.sync?.orders[curDex()];
+  const poolErrors=pp.pool.errors||[];
   const notices = [];
+  if(poolErrors.length) notices.push(poolErrors.join(', ')+' delayed. Showing last known values. Retrying…');
   if (delayed.length) notices.push(`Hyperliquid updates delayed (${delayed.join(', ')}). ${pos.length ? 'Showing last known positions. ' : ''}Retrying…`);
   if (failed.has('spot')) notices.push('USDC balance delayed. Retrying…');
   if (ordersDelayed && pp.tab === 'ord') notices.push('Open orders delayed. Retrying…');
   $('ppSync').hidden = !account || !notices.length;
   $('ppSync').textContent = notices.join(' ');
   const names = { pos: 'Positions', ord: 'Open orders', hist: 'Trade history' };
-  const counts = { pos: pos.length + pools.length || (loading || delayed.length ? null : 0),
+  const counts = { pos: pos.length + pools.length || (loading || delayed.length || poolErrors.length ? null : 0),
     ord: pp.orders.length + pend.length || (loadingOrders || ordersDelayed ? null : 0), hist: null };
   document.querySelectorAll('#ppTabs button').forEach(b => { b.classList.toggle('on', b.dataset.t === pp.tab); b.textContent = names[b.dataset.t] + (counts[b.dataset.t] != null && account ? ` (${counts[b.dataset.t]})` : ''); });
   $('ppEq').textContent = pp.st ? `Hyperliquid equity ${money(hlEquity())} · Available ${money(avail)}${pp.pool.usdc != null ? ` · Arbitrum wallet ${money(pp.pool.usdc)} USDC` : ''}` : '';
@@ -641,7 +697,7 @@ function renderPositions2() {
     $('ppRows').innerHTML = !account ? empty('Connect your wallet', 'to see your positions on Hyperliquid, GMX and gTrade.')
       : hlRows.length || poolRows.length ? [...hlRows, ...poolRows].join('')
       : delayed.length ? empty('Waiting for Hyperliquid…') : loading ? empty('Loading positions…')
-      : empty('No positions open', 'Open a long or short to start trading.');
+      : poolErrors.length ? empty('Waiting for venue updates…') : empty('No positions open', 'Open a long or short to start trading.');
     document.querySelectorAll('button[data-cp]').forEach(b => b.onclick = () => closePerp(pos[+b.dataset.cp]));
     document.querySelectorAll('button[data-cl]').forEach(b => b.onclick = () => poolClose(pools[+b.dataset.cl]));
   } else if (pp.tab === 'ord') {
@@ -709,7 +765,7 @@ function renderPicker() {
       <span class="num ${x.f == null ? 'muted' : x.f > 0 ? 'dn' : 'up'}">${yr(x.f)}</span>
       <span class="l hide-sm ven">${esc(venueName(r))}${canTrade(r) ? '' : ' ↗'}${x.rec && P.venue === 'all' ? ' <span class="star on">★</span>' : ''}</span></div>`; }).join('')
     || '<p class="muted" style="padding:16px">No market matches.</p>';
-  $('ppPkCount').textContent = `${list.length} ${P.venue === 'all' ? 'assets' : 'markets'}${list.length > 250 ? ' · showing 250, search to narrow' : ''} · ${aggRows().length} markets on 6 venues`;
+  $('ppPkCount').textContent = `${list.length} ${P.venue === 'all' ? 'assets' : 'markets'}${list.length > 250 ? ' · showing 250, search to narrow' : ''} · ${aggRows().length} markets · 3 in-app venues, 3 external`;
   if (pp.agg.errors && Object.keys(pp.agg.errors).length) $('ppPkCount').textContent += ` · unavailable now: ${Object.keys(pp.agg.errors).map(v => VENUES[v]?.name || v).join(', ')}`;
   $('ppPkRows').querySelector('.kb')?.scrollIntoView({ block: 'nearest' });
 }
@@ -776,5 +832,3 @@ $('ppCross').onclick = () => openFunding(Funding.hyper(), $('ppDepAmt').value);
 $('ppDepGo').onclick = depositHL;
 $('ppMvTo').onclick = () => moveUsdc(true); $('ppMvBack').onclick = () => moveUsdc(false);
 document.querySelectorAll('.side-nav a').forEach(a => a.title = a.textContent.trim()); // tooltips for the icon rail
-loadAgg().then(() => renderPerps()).catch(e => console.warn('[perps] markets', e.message));
-renderPerps();

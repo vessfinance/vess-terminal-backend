@@ -10,17 +10,19 @@ let sw = { chains: [], tokens: {}, from: { chainId: 42161, token: null }, to: { 
 let swTimer = null, swSeq = 0;
 
 async function lifi(path, params) {
-  const r = await fetch(`${LIFI}${path}?${new URLSearchParams(params)}`);
+  const r = await fetch(LIFI+path+'?'+new URLSearchParams(params),{signal:AbortSignal.timeout(timing.api)});
   if (r.status === 429) throw new Error('The route service is busy (rate limit). Wait a minute and try again.');
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.message || `LI.FI ${r.status}`);
   return j;
 }
+const supportedChains=catalog=>catalog.chains.filter(c=>c.mainnet && LIFI_ROUTERS[c.id]).map(c=>({...c,diamondAddress:LIFI_ROUTERS[c.id]})).sort((a,b)=>a.name.localeCompare(b.name));
 const chainOf = id => sw.chains.find(c => c.id === +id);
 const isNative = t => t && (t.address === ethers.ZeroAddress || /^0xe{40}$/i.test(t.address));
 const fmtAmt = x => !isFinite(x) ? '0' : x === 0 ? '0' : x >= 1e6 ? x.toLocaleString(undefined, { maximumFractionDigits: 0 }) : x >= 1 ? x.toLocaleString(undefined, { maximumFractionDigits: 4 }) : x.toPrecision(4);
 // logo over a letter avatar: a missing or broken logo leaves the letter showing
-const img = (src, cls, label = '') => `<span class="av ${cls || ''}" data-l="${esc((label || '?')[0].toUpperCase())}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span>`;
+const trustedLogo=src=>/^https:\/\/(raw\.githubusercontent\.com|assets\.coingecko\.com|coin-images\.coingecko\.com|li\.fi)\//i.test(src);
+const img = (src, cls, label = '') => `<span class="av ${cls || ''}" data-l="${esc((label || '?')[0].toUpperCase())}">${trustedLogo(src) ? `<img referrerpolicy="no-referrer" src="${esc(src)}" alt="" loading="lazy" data-token-logo>` : ''}</span>`;
 const POPULAR = [1, 42161, 8453, 10, 137, 56, 43114, 324, 59144, 534352, 130, 146, 143, 999, 100, 5000, 81457, 34443];
 
 async function loadTokens(id) {
@@ -40,8 +42,8 @@ async function swInit() {
   sw.initFailed = false;
   renderSwap();
   try {
-    sw.chains = (await lifi('/chains', { chainTypes: 'EVM' })).chains.filter(c => c.mainnet).sort((a, b) => a.name.localeCompare(b.name));
-    const [a, b] = await Promise.all([loadTokens(sw.from.chainId), loadTokens(sw.to.chainId)]);
+    const [catalog,a,b]=await Promise.all([lifi('/chains',{chainTypes:'EVM'}), loadTokens(sw.from.chainId),loadTokens(sw.to.chainId)]);
+    sw.chains=supportedChains(catalog);
     sw.from.token = a.find(t => t.symbol === 'USDC') || a[0]; sw.to.token = b.find(isNative) || b[0];
     if (!sw.from.token || !sw.to.token) throw Error('Missing token list');
     sw.ready = true;
@@ -55,19 +57,22 @@ async function swInit() {
   if (sw.ready) requote();
 }
 
-// balances via the chain's public RPC (from LI.FI's chain list), so no network switch is needed to see them
+// balances via configured public RPCs, so no network switch is needed to see them
 async function balanceOf(side) {
   return tokenBalance(sw[side].chainId, sw[side].token);
 }
 async function tokenBalance(chainId, token) {
   if (!account || !token) return null;
   const k = `${account}:${chainId}:${token.address}`; if (k in sw.bal) return sw.bal[k];
-  const url = chainOf(chainId)?.metamask?.rpcUrls?.[0]; if (!url) return null;
-  try {
-    const p = FORK && chainId === 1 ? new ethers.BrowserProvider(walletProvider()) : new ethers.JsonRpcProvider(url, chainId, { staticNetwork: true }); // fork: Ethereum is the local anvil
-    const raw = isNative(token) ? await p.getBalance(account) : await new ethers.Contract(token.address, ERC20, p).balanceOf(account);
-    p.destroy?.(); return (sw.bal[k] = +ethers.formatUnits(raw, token.decimals));
-  } catch { return null; }
+  const owner=account,cache=sw.bal;
+  const read=async p=>{
+    const raw=isNative(token)?await p.getBalance(owner):await new ethers.Contract(token.address,ERC20,p).balanceOf(owner);
+    return +ethers.formatUnits(raw,token.decimals);
+  };
+  const pending=FORK && chainId===1 ? read(new ethers.BrowserProvider(walletProvider())) : withRpc(chainId,read);
+  cache[k]=pending;
+  try { return cache[k]=await pending; }
+  catch { delete cache[k]; return null; }
 }
 
 // fresh=true: right before sending (quotes go stale in seconds)
@@ -75,10 +80,11 @@ async function getQuote(fresh) {
   const { from, to } = sw, amt = +$('swAmt').value || 0;
   if (!from.token || !to.token || !(amt > 0)) return null;
   const p = { fromChain: from.chainId, toChain: to.chainId, fromToken: from.token.address, toToken: to.token.address,
-    fromAmount: ethers.parseUnits(String(amt), from.token.decimals).toString(), fromAddress: account || PREVIEW_FROM, slippage: sw.slip, integrator: LIFI_INTEGRATOR, order: 'CHEAPEST' };
+    fromAmount: ethers.parseUnits($('swAmt').value, from.token.decimals).toString(), fromAddress: account || PREVIEW_FROM, toAddress: account || PREVIEW_FROM, slippage: sw.slip, integrator: LIFI_INTEGRATOR, order: 'CHEAPEST' };
   if (LIFI_FEE > 0) p.fee = LIFI_FEE;
   if (!fresh && JSON.stringify(p) === sw.qKey && sw.quote) return sw.quote;
-  const q = await lifi('/quote', p); sw.qKey = JSON.stringify(p); return q;
+  const start=performance.now();
+  const q = await lifi('/quote', p); measure('vess.swap-quote',start); sw.qKey = JSON.stringify(p); return q;
 }
 function requote() {
   clearTimeout(swTimer); sw.qErr = '';
@@ -90,36 +96,39 @@ function requote() {
   }, 450);
 }
 
-// switch the wallet to a chain, adding it from LI.FI's metadata if the wallet doesn't know it
-async function swChain(id) {
-  if (FORK && id === 1) return switchChain(1);
-  try { await walletProvider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + id.toString(16) }] }); }
-  catch (e) {
-    if (e.code === 4001) throw new Error('Network switch rejected in the wallet.');
-    const mm = chainOf(id)?.metamask; if (!mm) throw e;
-    await walletProvider().request({ method: 'wallet_addEthereumChain', params: [mm] });
-  }
-}
+// Unknown chains must be added through the wallet's own network settings.
+async function swChain(id) { await switchChain(id); }
 
 async function swGo() {
   if (!account) return connect();
+  if (busy || batch || !sw.quote) return;
+  const expected=sw.quote, ownerAtClick=account;
   const amt = +$('swAmt').value || 0, bal = await balanceOf('from');
+  if (busy || batch || account!==ownerAtClick || expected!==sw.quote) return;
   if (bal != null && amt > bal + 1e-12) return log(`You have ${fmtAmt(bal)} ${sw.from.token.symbol} on ${chainOf(sw.from.chainId).name}.`, 'bad');
   busy = true; renderSwap();
   try {
     log('Getting a fresh route…');
-    const q = await getQuote(true), t = q.transactionRequest, from = sw.from.token, cross = q.action.fromChainId !== q.action.toChainId;
+    const from={...sw.from.token,chainId:sw.from.chainId},to={...sw.to.token,chainId:sw.to.chainId},owner=account;
+    const input=ethers.parseUnits($('swAmt').value,from.decimals).toString();
+    const plan={source:from,target:to,owner,receiver:owner,input,router:LIFI_ROUTERS[from.chainId],minimum:sw.quote?.estimate?.toAmountMin||'1',slippage:sw.slip};
+    const requestedAt=Date.now();
+    const q=await getQuote(true), cross=from.chainId!==to.chainId;
+    const t=Funding.validate(q,plan);
+    if(owner!==account) throw Error('Wallet changed. Review this swap again.');
     sw.quote = q; renderSwap();
-    await swChain(q.action.fromChainId);
+    await swChain(from.chainId);
+    if(owner!==account) throw Error("Wallet changed. Review this swap again.");
     const s = await signer();
-    await openBatch();
+    await openBatch(from.chainId,s);
+    batch.expiresAt=requestedAt+90000;
     if (!isNative(from)) await approve(new ethers.Contract(from.address, ERC20, s), q.estimate.approvalAddress, BigInt(q.action.fromAmount), from.symbol);
     const what = `${cross ? 'Bridge' : 'Swap'} ${fmtAmt(amt)} ${from.symbol} → ${q.action.toToken.symbol} via ${q.toolDetails?.name || q.tool}`;
     const hash = (await sendTx(what, s, { to: t.to, data: t.data, value: BigInt(t.value || 0) })) || (await flushBatch(what));
     sw.bal = {};
     if (cross && hash && account && same(account, q.action.fromAddress)) { sw.track = { hash, q, status: 'PENDING', sub: '' }; trackBridge(); }
     else log(`${what}: done.`, 'ok');
-  } catch (e) { batch = null; log(e.shortMessage || e.reason || e.message, 'bad'); }
+  } catch (e) { batch = null; log(userError(e), 'bad'); }
   busy = false; renderSwap();
 }
 // poll LI.FI until the bridge delivers on the destination chain (or fails/refunds)
@@ -239,4 +248,3 @@ $('swMax').onclick = async () => { const b = await balanceOf('from'); if (b == n
   $('swAmt').value = Math.max(0, b - keep).toFixed(Math.min(8, sw.from.token.decimals)).replace(/\.?0+$/, ''); sw.quote = null; renderSwap(); requote(); };
 $('swSlipBtn').onclick = () => $('swSlip').hidden = !$('swSlip').hidden;
 document.querySelectorAll('#swSlip button').forEach(b => b.onclick = () => { sw.slip = +b.dataset.s; $('swSlip').hidden = true; renderSwap(); requote(); });
-renderSwap();

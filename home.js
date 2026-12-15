@@ -1,18 +1,3 @@
-// Home: the connected wallet's portfolio on every chain Vess covers, read through public RPCs (no network switching),
-// plus live "getting started" picks. Loaded after index.html's script and lend.js; uses their scanners and helpers.
-// Keyless endpoints per chain, all CORS-enabled (checked 2026-11), first = primary, second = fallback.
-// Batch limits differ: drpc's free tier takes 3 calls per batch, X Layer ~10, Base 25 calls/s, so batches stay small.
-const RPCS = {
-  1: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org'], 10: ['https://mainnet.optimism.io', 'https://optimism.drpc.org'],
-  56: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org'], 137: ['https://polygon-bor-rpc.publicnode.com', 'https://polygon.drpc.org'],
-  143: ['https://rpc.monad.xyz', 'https://monad.drpc.org'], 196: ['https://rpc.xlayer.tech', 'https://xlayer.drpc.org'],
-  999: ['https://rpc.hyperliquid.xyz/evm', 'https://hyperliquid.drpc.org'], 5000: ['https://rpc.mantle.xyz', 'https://mantle.drpc.org'],
-  5042: ['https://arc.drpc.org'], 8453: ['https://mainnet.base.org', 'https://base.drpc.org'], 9745: ['https://rpc.plasma.to'],
-  42161: ['https://arb1.arbitrum.io/rpc', 'https://arbitrum.drpc.org'], 42220: ['https://forno.celo.org', 'https://celo.drpc.org'],
-  43114: ['https://api.avax.network/ext/bc/C/rpc', 'https://avalanche.drpc.org'], 57073: ['https://rpc-gel.inkonchain.com', 'https://ink.drpc.org'],
-  59144: ['https://rpc.linea.build', 'https://linea.drpc.org'],
-};
-const batchFor = url => url.includes('drpc.org') ? 3 : 10;
 const isStable = sym => /^USD/.test(sym);
 const usdOf = (sym, amt) => isStable(sym) ? amt : /ETH$/.test(sym) ? amt * (data.ethUsd || 0) : 0;
 const emptyHome = owner => ({ owner, chains: {}, index: [], exchanges: [], fixed: [], issues: new Set(), tab: 'all', ids: [], loading: false });
@@ -27,15 +12,16 @@ async function scanChain(id, owner, catalog) {
     loans: p => scanLoans(p, id, owner),
     deposits: p => scanDeposits(p, id, owner),
     pt: async p => (await scanPT(p, id, owner)).pos,
-    tokens: p => Portfolio.wallet(p, id, owner, catalog[id] || []),
+    tokens: async p => Portfolio.wallet(p, id, owner, (await catalog)[id] || []),
   };
   // Retry only failed sources. A failed market call must not erase this chain's wallet.
   for (const url of urls) {
     const p = url === 'wallet' ? new ethers.BrowserProvider(walletProvider())
-      : new ethers.JsonRpcProvider(url, id, { staticNetwork: true, batchMaxCount: batchFor(url) });
+      : rpcProvider(url,id);
     try {
       await Promise.all(Object.entries(sources).map(async ([key, read]) => {
         try {
+          if(key==='tokens') await catalog;
           const result = await Portfolio.timeout(read(p), 11000);
           c[key] = key === 'tokens' ? result.list : result;
           if (!result.partial) delete sources[key];
@@ -51,6 +37,7 @@ async function scanChain(id, owner, catalog) {
 async function loadHome() {
   const owner = account;
   if (!owner) return;
+  const started=performance.now();
   const run = emptyHome(owner);
   run.tab = home.tab;
   run.scope = home.scope;
@@ -60,6 +47,10 @@ async function loadHome() {
   // Ignore late responses from previous refreshes and wallets.
   const paint = () => {
     if (run !== home || account !== owner || run.frame) return;
+    if (!run.firstPosition && (run.exchanges.length || run.fixed.length || Object.values(run.chains).some(c=>c.loans.length || c.deposits.length || c.pt.length))) {
+      run.firstPosition=true;
+      measure('vess.first-position',started);
+    }
     run.frame = requestAnimationFrame(() => { run.frame = null; if (run === home && account === owner) renderHome(); });
   };
   const warn = name => run.issues.add(name);
@@ -70,24 +61,26 @@ async function loadHome() {
     tasks.push(Portfolio.earlyBalances(owner, t => {
       if (!run.index.some(v => v.chainId === t.chainId && same(v.address, t.address))) run.index.push(t);
       paint();
-    }).catch(() => {}), Portfolio.derive(owner, add, warn).catch(() => warn('Derive')),
+    }).catch(() => warn('Initial token balances')), Portfolio.derive(owner, add, warn).catch(() => warn('Derive')),
       Portfolio.hyper(owner, add, warn, markets).catch(() => warn('Hyperliquid')),
       Portfolio.pools(owner, add, warn, markets).catch(() => warn('GMX and gTrade')),
-      Portfolio.discover(owner, t => { run.index.push(t); paint(); }, warn).catch(() => warn('Token index')),
+      Portfolio.discover(owner, t => { run.index.push(t); paint(); }, warn).then(()=>Portfolio.priceMissing(run.index)).then(paint).catch(() => warn('Token index')),
       Portfolio.timeout(fxFetchPositions(owner, name => warn('Fixed rates on ' + name)))
         .then(rows => { run.fixed = rows; paint(); }).catch(() => warn('Fixed rates')));
   }
-  const catalog = FORK ? {} : await marketJson('/api/portfolio/tokens').catch(() => { warn('Token prices and discovery'); return {}; });
+  const catalog = FORK ? {} : marketJson('/api/portfolio/tokens').catch(() => { warn('Token prices and discovery'); return {}; });
   if (run !== home || account !== owner) return;
-  for (const id of run.ids) tasks.push(scanChain(id, owner, catalog).then(c => {
+  for (const id of run.ids) tasks.push(scanChain(id, owner, catalog).then(async c => {
     run.chains[id] = c;
     if (c.missing.length) warn(chainLabel(id) + ' (' + c.missing.join(', ') + ')');
     paint();
+    if(!FORK && run===home && account===owner && c.tokens.length) {
+      await Portfolio.priceMissing(c.tokens);
+      paint();
+    }
   }).catch(() => warn(chainLabel(id))));
   await Promise.all(tasks);
-  if (!FORK && run === home && owner === account) {
-    await Portfolio.priceMissing([...run.index, ...Object.values(run.chains).flatMap(c => c.tokens)]);
-  }
+  if(run===home) measure('vess.home-scan',started);
   run.loading = false;
   run.at = new Date();
   paint();
@@ -195,7 +188,7 @@ function renderHome() {
   if (view !== 'home') return;
   if (!account) return renderMap();
   const panel = $('homeView');
-  if (!home.loading && (!home.at || home.dirty || Date.now() - home.at > 60000)) loadHome();
+  if (!home.loading && (!home.at || home.dirty)) loadHome();
   const all = Portfolio.merge(home.index, home.chains);
   const sel = $('hChain'), cur = sel.value;
   const nets = new Set([...home.ids.map(String), ...all.map(t => String(t.chainId)), ...home.fixed.map(p => String(p.chain_id))]);
@@ -244,7 +237,7 @@ function renderHome() {
 
   // positions
   const tabs = [['all', 'All', items], ['loan', 'Loans', items.filter(x => x.type[1] !== 'dep')], ['deposit', 'Deposits', items.filter(x => x.type[1] === 'dep')]];
-  $('hTabs').innerHTML = tabs.map(([k, t, l]) => `<button type="button" data-t="${k}" class="${home.tab === k ? 'on' : ''}">${t}<em>${l.length}</em></button>`).join('');
+  $('hTabs').innerHTML = tabs.map(([k, t, l]) => `<button role="tab" aria-controls="homePositions" aria-selected="${home.tab===k}" tabindex="${home.tab===k?0:-1}" type="button" data-t="${k}" class="${home.tab === k ? 'on' : ''}">${t}<em>${l.length}</em></button>`).join('');
   const shown = tabs.find(t => t[0] === home.tab)[2];
   $('hRows').innerHTML = home.loading && !Object.keys(home.chains).length ? `<tr><td colspan="7" class="empty">Reading every network…</td></tr>`
     : !shown.length ? `<tr><td colspan="7" class="empty">No ${home.tab === 'all' ? 'positions' : home.tab === 'loan' ? 'loans' : 'deposits'} yet${want ? ' on this network' : ''}. <a class="link" href="#lend">Earn on stablecoins</a> or <a class="link" href="#borrow">borrow against ETH</a>.</td></tr>`
@@ -266,7 +259,7 @@ function renderHome() {
           <td class="r num hide-sm ${x.kind !== 'deposit' && x.debt && x.st.netApy < 0 ? 'neg' : 'pos'}">${x.kind !== 'deposit' ? (x.debt ? (x.st.netApy >= 0 ? '+' : '') + pct(x.st.netApy) : '+' + pct(r.colApy || 0)) : '+' + pct(r.apy)}</td>
           <td class="r"><span class="acts">${x.kind === 'pt' ? `<button class="btn btn-sm" data-h="${i}" data-go="pt">${x.r.expired ? 'Redeem' : 'Manage'}</button>` : x.kind === 'deposit' ? `<button class="btn btn-sm" data-h="${i}" data-go="lend">Withdraw</button>`
             : `<button class="btn btn-sm" data-h="${i}" data-go="borrow">${x.debt ? 'Repay' : 'Withdraw'}</button>${levOk(r) ? `<button class="btn btn-sm" data-h="${i}" data-go="lev">Leverage</button>` : ''}`}</span></td></tr>`; }).join('');
-  document.querySelectorAll('#hTabs button').forEach(b => b.onclick = () => { home.tab = b.dataset.t; renderHome(); });
+  document.querySelectorAll('#hTabs button').forEach(b => b.onclick = () => { home.tab = b.dataset.t; renderHome(); $('hTabs').querySelector('[aria-selected=true]').focus(); });
   document.querySelectorAll('button[data-h]').forEach(b => b.onclick = () => homeManage(shown[+b.dataset.h], b.dataset.go));
 
   renderMap();
@@ -350,7 +343,7 @@ function renderMap() {
 function switchAsset(a) {
   const P = data.ethUsd || 1, amt = +$('mAmt').value || 0, wasEth = mapAsset === 'ETH';
   if (wasEth !== (a === 'ETH')) $('mAmt').value = a === 'ETH' ? +(amt / P).toFixed(4) : Math.round(amt * P);
-  mapAsset = a; document.querySelectorAll('#mSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === a)); renderHome();
+  mapAsset = a; document.querySelectorAll('#mSeg button').forEach(b => {const on=b.dataset.v===a; b.classList.toggle('on',on); b.setAttribute('aria-checked',String(on)); b.tabIndex=on?0:-1;}); renderHome();
 }
 // open the screen that acts on this branch, prefilled
 function mapGo(s, r, m) {
@@ -394,4 +387,3 @@ $('hBalanceTabs').onclick = e => {
 $('hSearch').oninput = () => { $('hBalances').scrollTop = 0; renderHome(); };
 $('hChain').onchange = () => { $('hBalances').scrollTop = 0; renderHome(); };
 $('hRefresh').onclick = () => { if (account) { homeDirty(); renderHome(); } else connect(); };
-renderHome();

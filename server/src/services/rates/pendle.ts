@@ -37,6 +37,7 @@ export async function ptLoops(): Promise<PtRow[]> {
       asset: tok(la), collateral: tok(ca), tx: { kind: 'morpho', morpho: m.morphoBlue.address, marketParams: marketParams(m) } });
   }
 
+  if(pts.length && !Object.keys(pend).length) throw Error('Pendle market data unavailable');
   // A loop needs Pendle to trade loan token ⇄ PT; some markets can't (no route on that chain). The UI hides those.
   // ~1 compute unit per market against Pendle's 200/min, so at most 8 in flight.
   const keys = [...new Set(rows.filter(r => !r.expired).map(r => `${r.chainId}:${r.pendleMarket}`))];

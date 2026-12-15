@@ -86,15 +86,16 @@ async function deposit(r) {
     const have = await tok.balanceOf(me);
     if (have < amt) throw new Error(`You have ${units(have, r.asset.decimals)} ${sym} on ${r.chain}, not ${amtStr}.`);
     log(`Depositing ${amtStr} ${sym} into ${r.protocol} ${r.market} on ${r.chain}`);
-    await openBatch();
-    const to = r.tx.pool || r.tx.vault;
+    validateMarket(r);
+    await openBatch(r.chainId,s);
+    const to = r.tx.kind==='aave'?r.tx.pool:r.tx.vault;
     await approve(tok, to, amt, sym);
     await (r.tx.kind === 'aave' ? send(`Deposit ${sym}`, new ethers.Contract(to, POOL, s), 'supply', [r.asset.address, amt, me, 0])
       : send(`Deposit ${sym}`, new ethers.Contract(to, VAULT, s), 'deposit', [amt, me]));
     await flushBatch('Deposit');
     busy = false; log(`Done. ${amtStr} ${sym} is earning ${pct(r.apy)} on ${r.protocol}.`, 'ok');
     $('tab-deposits').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } catch (e) { batch = null; busy = false; log(e.shortMessage || e.reason || e.message, 'bad'); }
+  } catch (e) { batch = null; busy = false; log(userError(e), 'bad'); }
   busy = false; renderLend(); await loadDeposits();
 }
 
@@ -115,23 +116,23 @@ async function scanDeposits(p, chainId, me) {
   return found.sort((a, b) => b.r.apy - a.r.apy);
 }
 
-async function loadDeposits() {
+async function loadDeposits(provider,network) {
   const revision = walletRevision, owner = account;
   if (!account) { deposits = []; return renderDeposits(); }
   try {
-    const p = new ethers.BrowserProvider(walletProvider()), chainId = (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
+    const p = provider || new ethers.BrowserProvider(walletProvider()), chainId = network ?? (n => n === FORK ? 1 : n)(Number((await p.getNetwork()).chainId));
     if (revision !== walletRevision) return;
     $('depChain').textContent = `on ${chainLabel(chainId)}`;
     const found = await scanDeposits(p, chainId, owner);
     if (revision !== walletRevision) return;
     deposits = found;
-  } catch (e) { log('Could not load deposits: ' + (e.shortMessage || e.message), 'bad'); }
+  } catch (e) { log('Could not load deposits: ' + (userError(e)), 'bad'); }
   renderDeposits();
 }
 
 function renderDeposits() {
   $('deposits').innerHTML = !account
-    ? '<p class="empty">Connect your wallet to see your deposits and withdraw them. <button class="link" onclick="connect()">Connect wallet</button></p>'
+    ? '<p class="empty">Connect your wallet to see your deposits and withdraw them. <button class="link" data-action="connect">Connect wallet</button></p>'
     : !deposits.length ? '<p class="empty">No deposits on this network. Deposited elsewhere? Switch network in your wallet.</p>'
     : deposits.map((d, i) => `<div class="loan">
         <div><b>${esc(d.r.protocol)}</b><small>${esc(d.r.chain)} · ${esc(d.r.market)}</small></div>
@@ -148,7 +149,8 @@ async function withdrawDeposit(d) {
     await switchChain(r.chainId);
     const s = await signer(), me = await s.getAddress();
     log(`Withdrawing ${units(d.assets, r.asset.decimals, 4)} ${sym} from ${r.protocol} ${r.market}`);
-    await openBatch();
+    validateMarket(r);
+    await openBatch(r.chainId,s);
     if (r.tx.kind === 'aave') await send(`Withdraw ${sym}`, new ethers.Contract(r.tx.pool, POOL, s), 'withdraw', [r.asset.address, MAX, me]);
     else {
       const v = new ethers.Contract(r.tx.vault, VAULT, s), max = await v.maxRedeem(me);
@@ -159,8 +161,6 @@ async function withdrawDeposit(d) {
     }
     await flushBatch('Withdraw');
     busy = false; log(`Withdrawn. ${sym} is back in your wallet.`, 'ok');
-  } catch (e) { batch = null; busy = false; log(e.shortMessage || e.reason || e.message, 'bad'); }
+  } catch (e) { batch = null; busy = false; log(userError(e), 'bad'); }
   busy = false; renderLend(); await loadDeposits();
 }
-
-renderLend(); if (account) loadDeposits();

@@ -10,13 +10,16 @@ const feeds = vi.hoisted(() => {
     const promise = new Promise<object[]>(done => { resolve = done; });
     return { promise, resolve };
   }
+  const address='0x'+'11'.repeat(20),asset={address,symbol:'USDC',decimals:6};
+  const market={apy:0.03,ltv:0.7,lt:0.8,asset,collateral:asset,chainId:1,market:'Aave',protocol:'Aave',tx:{kind:'aave',pool:address}};
   return {
+    market,address,
     pt: delayed(), fixed: delayed(), derive: delayed(),
     publish: (_rows: object[]) => {},
     gtrade: vi.fn(async (): Promise<object[]> => []),
   };
 });
-vi.mock('../src/services/rates/aave.js', () => ({ aave: async () => [{ apy: 0.03 }] }));
+vi.mock('../src/services/rates/aave.js', () => ({ aave: async () => [feeds.market] }));
 vi.mock('../src/services/rates/spark.js', () => ({ spark: async () => [] }));
 vi.mock('../src/services/rates/fluid.js', () => ({ fluid: async () => [] }));
 vi.mock('../src/services/rates/morpho.js', () => ({ morpho: async () => [], morphoVaults: async () => [] }));
@@ -46,10 +49,10 @@ it('serves core rates during warm-up and picks up PT and fixed independently', a
     const first = await app.request('/api/rates');
     expect(first.headers.get('cache-control')).toBe('no-store');
     expect(await first.json()).toMatchObject({ ethUsd: 2000, rates: [{ apy: 0.03 }], pending: ['pt', 'fixed'] });
-    feeds.pt.resolve([{ side: 'pt' }]);
+    feeds.pt.resolve([{ ...feeds.market, side:'pt',pendleMarket:feeds.address,fixedApy:.04,oraclePx:1 }]);
     await nextTurn();
     expect(await (await app.request('/api/rates')).json()).toMatchObject({ pt: [{ side: 'pt' }], pending: ['fixed'] });
-    feeds.fixed.resolve([{ side: 'fixed' }]);
+    feeds.fixed.resolve([{side:'fixed',chainId:1,asset:feeds.market.asset,marketId:'0x'+'11'.repeat(32),maturityId:'0x'+'22'.repeat(32),maturesAt:4e9,collaterals:[]}]);
     await nextTurn();
     const full = await app.request('/api/rates');
     expect(full.headers.get('cache-control')).toContain('s-maxage=60');
@@ -78,6 +81,8 @@ it('reports an empty perps warm-up as temporary and recovers on the next load', 
   const failed = await app.request('/api/perps');
   expect(failed.status).toBe(503);
   expect(failed.headers.get('cache-control')).toBe('no-store');
-  feeds.gtrade.mockResolvedValueOnce([{ v: 'gtrade', px: 1 }]);
+  feeds.gtrade.mockResolvedValueOnce([{ v: 'gtrade', px: 1,s:'BTC',id:1 }]);
   expect((await app.request('/api/perps')).status).toBe(200);
+  await ratesCache.get();
+  expect((await app.request('/ready')).status).toBe(200);
 });

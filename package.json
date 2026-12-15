@@ -3,10 +3,18 @@
   "private": true,
   "description": "Vess: index.html frontend + TypeScript backend in server/. Commands run from the repo root forward to server/.",
   "scripts": {
-    "postinstall": "npm --prefix server install",
+    "postinstall": "npm --prefix server ci",
     "dev": "npm --prefix server run dev",
     "build": "npm --prefix server run build",
     "start": "npm --prefix server start",
-    "test": "npm --prefix server test"
+    "test": "npm --prefix server test",
+    "typecheck": "npm --prefix server run typecheck",
+    "lint": "server/node_modules/.bin/biome lint .",
+    "format": "server/node_modules/.bin/biome format --write .",
+    "test:anvil": "NODE_PATH=server/node_modules node server/test/funding-anvil.mjs",
+    "test:fork": "node server/test/borrow-fork.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

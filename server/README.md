@@ -1,6 +1,6 @@
 # Vess server
 
-TypeScript backend for Vess (Hono on Node 22+). It aggregates market data from public APIs and relays Tenor.
+TypeScript backend for Vess (Hono on Node 22.12+). It aggregates market data from public APIs and relays Tenor.
 The server never holds wallet keys or funds. The Rysk endpoint supplies market data and sizing limits. The browser requests and signs quotes directly with Rysk.
 
 ## Run
@@ -15,7 +15,7 @@ npm run test:live           # sanity checks against the real upstream APIs
 npm run build && npm start  # production build (dist/)
 ```
 
-Docker (from the repo root): `docker build -f server/Dockerfile -t vess-server . && docker run -p 3000:3000 --env-file server/.env vess-server`
+From the repository root, `docker compose up --build` mounts a persistent cache and checks readiness. Configure production secrets in the deployment environment.
 
 ## API
 
@@ -24,11 +24,12 @@ Docker (from the repo root): `docker build -f server/Dockerfile -t vess-server .
 | `GET /api/portfolio/tokens` | Public LI.FI token metadata for portfolio scans. Includes native currencies and verified tokens, with a smaller selection on large networks. | 5 min |
 | `GET /api/rates` | Borrow (`rates`), lend, PT-loop (`pt`) and fixed-rate (`fixed`) markets from Aave, Morpho, Spark, Fluid, Pendle, Tenor | 60 s |
 | `GET /api/perps` | Every perp market on Hyperliquid (incl. HIP-3), GMX, gTrade, Lighter, Aster, dYdX | 15 s |
-| `GET/POST /api/tenor?path=/v1/...` | Allow-listed relay to Tenor (quotes, prepares, positions). Prepares 10/min, quotes 60/min per IP | catalog 20 s |
+| `GET/POST /api/tenor?path=/v1/...` | Allow-listed relay to Tenor (quotes, prepares, positions). GET 90/min, prepares 10/min, quotes 60/min per IP | catalog 20 s |
 | `GET /api/options` | Derive assets and expiries. `?u=ETH` returns the ETH ladder. Expiries appear progressively during startup. | 90 s |
 | `GET /api/options/rysk` | Covered call and cash-secured put markets from the Rysk V12 inventory. Both options endpoints can return pending data during startup. | 30 s |
 | `POST /api/derive/<public\|private>/<method>` | Allow-listed relay to Derive's JSON-RPC (its API refuses browser origins). User's signed `X-Derive*` headers pass through | none |
-| `GET /health` | Liveness + cache ages / last errors | none |
+| `GET /health` | Liveness, cache ages, source timings and last errors | none |
+| `GET /ready` | Returns 503 until rates and perp markets both contain data | none |
 
 Response types are in [`src/types.ts`](src/types.ts); import them in the frontend instead of redefining.
 Errors are always `{ "error": { "code", "message" } }`.
@@ -47,9 +48,11 @@ Errors are always `{ "error": { "code", "message" } }`.
 
 ## Production checklist
 
-- Set `CORS_ORIGINS` to the Vite app's domain(s), `TRUST_PROXY=true` behind a load balancer, `TENOR_API_KEY`, and a paid `ETH_RPC_URL`.
-- Rate limits and caches are per instance (in memory). For several replicas, move rate-limit counters to Redis.
-- Once the Vite frontend is hosted separately, unset `STATIC_DIR` and remove the legacy `COPY` lines from the Dockerfile.
+- Point your load balancer readiness probe at `/ready` and its liveness probe at `/health`. Connect a writable volume to `CACHE_DIR`. The Compose service mounts `vess-cache` at `/app/.cache`.
+- Set `CORS_ORIGINS` to explicit web origins. Production refuses wildcards. Only enable `TRUST_PROXY` when the origin accepts traffic exclusively from a trusted proxy that appends the real client IP as the final forwarded address.
+- Rates and perps refresh while idle. Outages retain the most recent snapshot with stale or source-error indicators. Inspect `Server-Timing`, `/health` and structured warnings. Review the example environment for cache lifetimes and per-minute limits.
+- Keep `TENOR_API_KEY` and any custom `ETH_RPC_URL` on the server. For multiple replicas, use an edge rate limiter or shared counter store. Each process has independent counters and needs its own snapshot directory.
+- The browser bundle requires the pinned JS distributions. The Docker build copies them to `vendor/` before pruning development dependencies. For a local full installation, `STATIC_DIR=..` serves the client from the repository root.
 
 ## Layout
 
@@ -69,13 +72,7 @@ test/                 vitest: units, lib, api (offline) + live (LIVE=1)
 
 ## Local funding test
 
-Run from the repository root with Node 22+, npm and Foundry's `anvil` on your PATH. This optional test uses isolated tools outside the application dependencies.
-
-```bash
-tools_dir=$(mktemp -d)
-npm install --prefix "$tools_dir" --ignore-scripts --no-audit --no-fund ethers@6.13.4 solc@0.8.30
-NODE_PATH="$tools_dir/node_modules" node server/test/funding-anvil.mjs
-```
+Run `npm run test:anvil` from the repository root after `npm ci` with Foundry's `anvil` on your PATH. Run `npm run test:fork` for a disposable Aave fork. It uses a public Ethereum read endpoint by default. Set `FORK_RPC_URL` for a dedicated endpoint. The fork checks its loopback Anvil endpoint and chain ID before sending any transactions. CI runs local simulations on pushes and pull requests. Manually dispatch the workflow for the network-dependent fork.
 
 The test launches three isolated Anvil nodes for Ethereum, Arbitrum and Base. It exercises the browser's deposit and withdrawal actions with temporary wallets, test tokens and a local router. Checks cover signing, source debits, allowance consumption, settlement, destination receipts and final balances. Exchange responses, quotes and bridge liquidity are simulated. No mainnet keys or funds are needed.
 

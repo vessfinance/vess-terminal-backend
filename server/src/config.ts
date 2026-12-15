@@ -1,10 +1,28 @@
 // Environment, validated once at startup. A bad value stops the process with a clear message instead of failing later.
 import { z } from 'zod';
 
-const bool = z.enum(['true', 'false']).default('false').transform(v => v === 'true');
+const bool = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((v) => v === 'true');
 
+const setting = (value: number) => z.coerce.number().int().positive().max(86_400_000).default(value);
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  HTTP_TIMEOUT_MS: setting(12_000),
+  RELAY_TIMEOUT_MS: setting(20_000),
+  RATES_TTL_MS: setting(60_000),
+  PERPS_TTL_MS: setting(15_000),
+  DERIVE_TTL_MS: setting(90_000),
+  RYSK_TTL_MS: setting(30_000),
+  TOKENS_TTL_MS: setting(300_000),
+  CATALOG_TTL_MS: setting(20_000),
+  TENOR_GET_RPM: setting(90),
+  TENOR_QUOTE_RPM: setting(60),
+  TENOR_PREPARE_RPM: setting(10),
+  DERIVE_RPM: setting(120),
+  DERIVE_READ_RPM: setting(60),
+  DERIVE_WRITE_RPM: setting(12),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
@@ -28,13 +46,28 @@ function load(): Config {
   // blank values (`KEY=` in .env) mean unset, so the defaults apply
   const r = Env.safeParse(Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')));
   if (!r.success) {
-    console.error(JSON.stringify({ level: 'error', msg: 'invalid environment', issues: r.error.issues.map(i => `${i.path.join('.')}: ${i.message}`) }));
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        msg: 'invalid environment',
+        issues: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+      }),
+    );
     process.exit(1);
   }
   // local dev serves the legacy index.html from the repo root unless told otherwise
   const CACHE_DIR = process.env.CACHE_DIR === '' ? '' : r.data.CACHE_DIR;
   const STATIC_DIR = r.data.STATIC_DIR ?? (r.data.NODE_ENV === 'development' ? '..' : undefined);
-  return { ...r.data, STATIC_DIR, CACHE_DIR, corsOrigins: r.data.CORS_ORIGINS.split(',').map(s => s.trim()).filter(Boolean) };
+  if (r.data.NODE_ENV === 'production' && r.data.CORS_ORIGINS.includes('*'))
+    throw new Error('Explicit CORS origins required in production');
+  return {
+    ...r.data,
+    STATIC_DIR,
+    CACHE_DIR,
+    corsOrigins: r.data.CORS_ORIGINS.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  };
 }
 
 export const config = load();

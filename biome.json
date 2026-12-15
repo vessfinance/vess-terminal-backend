@@ -1,0 +1,6 @@
+{
+  "files":{"includes":["*.js", "server/src/**/*.ts", "server/test/**/*.ts", "server/test/**/*.mjs"]},
+  "formatter":{"indentStyle":"space","indentWidth":2,"lineWidth":120},
+  "javascript":{"formatter":{"quoteStyle":"single"}},
+  "linter":{"rules":{"preset":"none","correctness":{"noUnreachable":"error","noConstAssign":"error","noInvalidUseBeforeDeclaration":"error","noSelfAssign":"error"},"suspicious":{"noDoubleEquals":"off","noDuplicateObjectKeys":"error","noDebugger":"error","noFallthroughSwitchClause":"error","noExplicitAny":"error","noAsyncPromiseExecutor":"error"}}}
+}
