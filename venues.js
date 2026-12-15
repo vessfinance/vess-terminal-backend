@@ -71,9 +71,9 @@ const e30 = usd => ethers.parseUnits(usd.toFixed(6), 30);
 const gmxPx = (px, dec) => ethers.parseUnits(px.toFixed(30 - dec), 30 - dec);
 // the price an order is bounded by is read right before sending (the market list is up to 15 s old)
 async function freshPx(v, { idx, dec, pair }) {
-  if (v === 'gmx') { const t = await (await fetch('https://arbitrum-api.gmxinfra.io/prices/tickers')).json(), x = t.find(x => x.tokenAddress.toLowerCase() === idx.toLowerCase());
+  if (v === 'gmx') { const t = await (await venueFetch('https://arbitrum-api.gmxinfra.io/prices/tickers')).json(), x = t.find(x => x.tokenAddress.toLowerCase() === idx.toLowerCase());
     if (x) return (+x.minPrice + +x.maxPrice) / 2 / 10 ** (30 - dec); }
-  if (v === 'gtrade') { const c = await (await fetch('https://backend-pricing.eu.gains.trade/charts')).json(); if (c.closes[pair] > 0) return c.closes[pair]; }
+  if (v === 'gtrade') { const c = await (await venueFetch('https://backend-pricing.eu.gains.trade/charts')).json(); if (c.closes[pair] > 0) return c.closes[pair]; }
   throw new Error('Could not read a fresh price. Try again.');
 }
 
@@ -174,7 +174,7 @@ async function gnsPositions(me, pairs, priceOf) {
 
 // ---------- order books of the venues Vess links out to, in Hyperliquid's level shape ----------
 async function extBook(r) {
-  const j = async u => (await fetch(u)).json(), lv = (a, p, q) => a.slice(0, 20).map(x => ({ px: String(x[p]), sz: String(x[q]) }));
+  const j = async u => (await venueFetch(u)).json(), lv = (a, p, q) => a.slice(0, 20).map(x => ({ px: String(x[p]), sz: String(x[q]) }));
   if (r.v === 'dydx') { const b = await j(`https://indexer.dydx.trade/v4/orderbooks/perpetualMarket/${encodeURIComponent(r.id)}`); return [lv(b.bids, 'price', 'size'), lv(b.asks, 'price', 'size')]; }
   if (r.v === 'aster') { const b = await j(`https://fapi.asterdex.com/fapi/v1/depth?symbol=${encodeURIComponent(r.id)}&limit=20`); return [lv(b.bids, 0, 1), lv(b.asks, 0, 1)]; }
   if (r.v === 'lighter') { // individual orders: merge same-price ones into levels

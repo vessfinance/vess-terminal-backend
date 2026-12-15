@@ -34,6 +34,15 @@ From the repository root, `docker compose up --build` mounts a persistent cache 
 Response types are in [`src/types.ts`](src/types.ts); import them in the frontend instead of redefining.
 Errors are always `{ "error": { "code", "message" } }`.
 
+## Capacity and provider limits
+
+Run `npm --prefix server test -- test/capacity.test.ts test/cold-start.test.ts test/perps-sync.test.ts` from the repository root. These offline tests use controlled time, simulated browser sessions and mock upstream responses. They cover 300 readers of shared market snapshots, 300 Perps sessions with distinct wallets, Derive wallet lookups, and 900 Tenor position reads. They do not measure live exchange throughput or simultaneous order execution.
+
+- [Hyperliquid](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits) shares REST weight across an IP. Vess reserves up to 480 weight per minute for browser reads and up to 24 metadata calls of weight 20 per server process. Browser tabs share the counter when local storage is available. Users sharing an IP, other apps, and signed actions also consume provider capacity. Positions, orders, fills, market prices and books use streams with periodic REST recovery.
+- [Derive](https://docs.derive.xyz/rate-limits) public portfolio reads normally use one short-lived browser WebSocket. The server shares its public allowance between market refreshes and the relay. If many users lose WebSocket access together, some fallback reads may time out. Authenticated requests remain separate.
+- [Tenor](https://docs.tenor.finance/api-docs/concepts/#rate-limits) uses separate budgets for reads, quotes and prepares. Without a key, 900 distinct position reads take about 65 seconds to dispatch in an otherwise idle process. Quotes and prepares cannot sustain 300 simultaneous users placing orders on the standard tiers. Request appropriate provider capacity before a trading launch.
+- The server queues reads and honors upstream cooldowns. It never queues or automatically retries signed actions. A local capacity refusal returns `503 PROVIDER_BUSY` with `Retry-After`. Upstream and per-client rejections remain visible. Each server process tracks its own usage. Multiple workers sharing an IP or API key need a shared outbound limiter or a single fetch worker before scaling horizontally.
+
 ## How it behaves
 
 - **Caching**: stale-while-revalidate in memory. Fresh data is served from memory; stale data is served at once while one

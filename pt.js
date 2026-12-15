@@ -14,7 +14,7 @@ async function pendleQuote(market, tokenIn, tokenOut, amountIn, me, slip) {
   const url = `${PENDLE_SDK}/${chainId}/convert?` + new URLSearchParams({ receiver: me, slippage: slip, enableAggregator: true, tokensIn: tokenIn, amountsIn: String(amountIn), tokensOut: tokenOut });
   let j;
   for (let i = 0; ; i++) {
-    const r = await fetch(url).catch(() => null);
+    const r = await venueFetch(url).catch(() => null);
     if (r && r.status !== 429) { j = await r.json(); if (r.ok) break; throw new Error('Pendle: ' + (j.message || r.status)); }
     if (i === 4) throw new Error('Pendle is rate-limiting. Wait a minute and try again.');
     await new Promise(x => setTimeout(x, [1500, 3000, 6000, 10000][i]));

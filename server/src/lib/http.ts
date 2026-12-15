@@ -1,4 +1,5 @@
 // Outbound HTTP for every upstream: timeout, bounded retries with backoff on network errors / 429 / 5xx, typed errors.
+import { CapacityError, upstreamFetch } from './upstream.js';
 import { z } from 'zod';
 import { config } from '../config.js';
 
@@ -44,24 +45,27 @@ export async function fetchJson<T>(url: string, opts: FetchOpts = {}): Promise<T
   const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'vess-server', ...opts.headers };
   if (body !== undefined) headers['content-type'] = 'application/json';
   for (let attempt = 0; ; attempt++) {
-    let wait = 300 * 2 ** attempt + Math.random() * 200;
+    const wait = 300 * 2 ** attempt + Math.random() * 200;
     try {
-      const r = await fetch(url, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const r = await upstreamFetch(
+        url,
+        {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        timeoutMs,
+      );
       if (r.ok) {
         const parsed = (opts.schema ?? envelope).safeParse(await r.json());
         if (!parsed.success) throw new UpstreamError(host(url) + ' returned an invalid response', 422, url);
         return parsed.data as T;
       }
       const err = new UpstreamError(`${host(url)} responded ${r.status}`, r.status, url);
+      await r.body?.cancel();
       if (!retryable(r.status) || attempt >= retries) throw err;
-      const ra = Number(r.headers.get('retry-after'));
-      if (ra > 0) wait = Math.min(ra * 1000, 3000);
     } catch (e) {
+      if (e instanceof CapacityError) throw e;
       if (e instanceof UpstreamError && (!retryable(e.status ?? 0) || attempt >= retries)) throw e;
       if (!(e instanceof UpstreamError) && attempt >= retries)
         throw new UpstreamError(`${host(url)}: ${e instanceof Error ? e.message : e}`, undefined, url);

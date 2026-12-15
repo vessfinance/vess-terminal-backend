@@ -65,6 +65,22 @@ const batchFor = (url) => (url.includes('drpc.org') ? 3 : 10);
 
 // Shared request deadlines, wallet messages and local performance measurements.
 const timing = { api: 15000, status: 120000, book: 1000, account: 4000, ladder: 10000, positions: 30000 };
+// Coordinate browser-direct requests to each venue. A busy price feed should
+// never restart its own retry loop or block an unrelated provider.
+const venuePause = new Map();
+async function venueFetch(url, options) {
+  const host = new URL(url).hostname;
+  const wait = (venuePause.get(host) || 0) - Date.now();
+  if (wait > 0) throw Error(host + ' is busy. Try again in ' + Math.ceil(wait / 1000) + 's.');
+  const response = await fetch(url, options);
+  if (response.status === 429) {
+    const header = response.headers.get('retry-after');
+    const delay = Number(header) > 0 ? Number(header) * 1000 : Date.parse(header || '') - Date.now();
+    const until = Date.now() + (delay > 0 ? delay : 15000);
+    venuePause.set(host, Math.max(venuePause.get(host) || 0, until));
+  }
+  return response;
+}
 function userError(error) {
   const message = error?.shortMessage || error?.reason || error?.message || String(error);
   return [4001, 'ACTION_REJECTED'].includes(error?.code) || /user (rejected|denied)/i.test(message)

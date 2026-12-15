@@ -187,3 +187,84 @@ it('retains GMX only when its read fails, while gTrade updates separately', asyn
   ]);
   expect(w.pp.pool.errors).toEqual(['GMX']);
 });
+
+it('recovers from a dropped stream via REST and throttles reconnects even across renders', async () => {
+  vi.useFakeTimers();
+  try {
+    const sockets: Socket[] = [];
+    class Socket {
+      readyState = 1;
+      onclose?: () => void;
+      constructor() {
+        sockets.push(this);
+      }
+      send() {}
+      close() {
+        this.onclose?.();
+      }
+    }
+    const read = vi.fn(async ({ type }: { type: string }) => (type === 'clearinghouseState' ? snapshot(2, 'ETH') : []));
+    const document = {
+      body: { dataset: { view: 'perps' } },
+      visibilityState: 'visible',
+      querySelectorAll: () => [],
+      addEventListener() {},
+    };
+    const w = runInNewContext(
+      script('perps.js') +
+        `
+      renderTicket = renderPositions2 = () => {};
+      pp.userFor=account;
+      pp.markets=[{name:'ETH'}];
+      ({pp,loadUser,onWs,wsSync});
+    `,
+      {
+        account: owner,
+        document,
+        Date,
+        WebSocket: Socket,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        AbortSignal,
+        $: () => ({}),
+        HL: { info: read },
+        requestAnimationFrame: () => 1,
+      },
+    );
+    await w.loadUser(false);
+    w.wsSync();
+    w.onWs({
+      channel: 'allDexsClearinghouseState',
+      data: { user: owner, clearinghouseStates: [['', snapshot(2, 'ETH')]] },
+    });
+    w.onWs({
+      channel: 'openOrders',
+      data: { user: owner, dex: '', orders: [{ coin: 'ETH', oid: 1, limitPx: '3000', sz: '1' }] },
+    });
+    w.onWs({ channel: 'openOrders', data: { user: '0x' + '22'.repeat(20), dex: '', orders: [] } });
+    expect(w.pp.orders).toHaveLength(1);
+    sockets[0]!.close();
+    for (let i = 0; i < 20; i++) w.wsSync();
+    expect(sockets).toHaveLength(1);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(4000);
+    await w.loadUser(false);
+    expect(sockets).toHaveLength(2);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(9000);
+    await w.loadUser(false);
+    expect(read).toHaveBeenCalledOnce();
+    expect(w.pp.orders).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(18000);
+    await w.loadUser(false);
+    expect(w.pp.orders).toEqual([]);
+    document.visibilityState = 'hidden';
+    w.wsSync();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(sockets).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

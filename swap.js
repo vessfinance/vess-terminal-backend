@@ -10,7 +10,7 @@ let sw = { chains: [], tokens: {}, from: { chainId: 42161, token: null }, to: { 
 let swTimer = null, swSeq = 0;
 
 async function lifi(path, params) {
-  const r = await fetch(LIFI+path+'?'+new URLSearchParams(params),{signal:AbortSignal.timeout(timing.api)});
+  const r = await venueFetch(LIFI+path+'?'+new URLSearchParams(params),{signal:AbortSignal.timeout(timing.api)});
   if (r.status === 429) throw new Error('The route service is busy (rate limit). Wait a minute and try again.');
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.message || `LI.FI ${r.status}`);

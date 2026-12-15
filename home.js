@@ -57,7 +57,7 @@ async function loadHome() {
   const add = row => { run.exchanges.push(row); paint(); };
   const tasks = [];
   if (!FORK) {
-    const markets = marketJson('/api/perps');
+    const markets = loadAgg();
     tasks.push(Portfolio.earlyBalances(owner, t => {
       if (!run.index.some(v => v.chainId === t.chainId && same(v.address, t.address))) run.index.push(t);
       paint();
@@ -65,7 +65,7 @@ async function loadHome() {
       Portfolio.hyper(owner, add, warn, markets).catch(() => warn('Hyperliquid')),
       Portfolio.pools(owner, add, warn, markets).catch(() => warn('GMX and gTrade')),
       Portfolio.discover(owner, t => { run.index.push(t); paint(); }, warn).then(()=>Portfolio.priceMissing(run.index)).then(paint).catch(() => warn('Token index')),
-      Portfolio.timeout(fxFetchPositions(owner, name => warn('Fixed rates on ' + name)))
+      Portfolio.timeout(fxFetchPositions(owner, name => warn('Fixed rates on ' + name)), 95000)
         .then(rows => { run.fixed = rows; paint(); }).catch(() => warn('Fixed rates')));
   }
   const catalog = FORK ? {} : marketJson('/api/portfolio/tokens').catch(() => { warn('Token prices and discovery'); return {}; });
@@ -308,7 +308,7 @@ function mapModel() {
 
 function renderMap() {
   if (!data.rates.length) return;
-  if (typeof pp !== 'undefined' && !pp.markets.length && !pp.homeLoad) pp.homeLoad = loadMarkets().then(renderHome).catch(() => {}); // Hyperliquid markets for the Perps branch
+  if (typeof pp !== 'undefined' && !pp.markets.length && !pp.homeLoad) pp.homeLoad = loadAgg().then(renderHome).catch(() => {});
   const m = mapModel(), best = m.groups.find(g => g.on && g.list[0]);
   $('mInSub').textContent = m.isEth ? `≈ ${money(m.usd)} at ${money(m.P)} per ETH` : `≈ ${money(m.usd)}`;
   $('mLive').innerHTML = `<i></i>Live · ${data.rates.length + (data.lend || []).length} markets`;

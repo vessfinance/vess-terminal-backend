@@ -52,7 +52,7 @@ const Rysk = (() => {
 
   async function review(order, quote) {
     const terms = confirmation(order, quote);
-    const response = await fetch('https://v12.rysk.finance/api/gas', {
+    const response = await venueFetch('https://v12.rysk.finance/api/gas', {
       method: 'POST', body: JSON.stringify(terms), signal: AbortSignal.timeout(10000),
     });
     // The gas endpoint echoes order fields. Never accept changes to what the wallet signs.

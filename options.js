@@ -755,7 +755,7 @@ $('opChain').onclick = e => {
 
 // One public feed, scoped to the visible underlying. The REST path stays available
 // during startup, connection loss, and on browsers without WebSockets.
-let deriveStream=null;
+let deriveStream=null, deriveReconnect=null, deriveFailures=0;
 function deriveLive() {
   return deriveStream?.u===op.u && Date.now()-deriveStream.last<7000;
 }
@@ -777,7 +777,7 @@ function syncDerive() {
     clearTimeout(old.paint);
     old.ws.close();
   }
-  if(!rows.length || !globalThis.WebSocket) return;
+  if(!rows.length || !globalThis.WebSocket || deriveReconnect) return;
   const ws=new WebSocket('wss://api.derive.xyz/v3/ws');
   const stream=deriveStream={ws,u:op.u,rows:new Map(rows.map(r=>[r.id,r])),last:0};
   ws.onopen=()=>{
@@ -789,7 +789,10 @@ function syncDerive() {
     if(deriveStream!==stream) return;
     deriveStream=null;
     clearTimeout(stream.paint);
-    setTimeout(syncDerive,3000);
+    deriveReconnect=setTimeout(()=>{
+      deriveReconnect=null;
+      syncDerive();
+    },Math.min(60000,3000*2**deriveFailures++)+Math.random()*1000);
   };
   ws.onmessage=event=>{
     if(deriveStream!==stream) return;
@@ -804,6 +807,7 @@ function syncDerive() {
     Object.assign(row,{liveAt:+ticker.t,bid:price(ticker.b),ask:price(ticker.a),bidSz:price(ticker.B),askSz:price(ticker.A),
       mark:num(ticker.M),idx:num(ticker.I),iv:num(o?.i),delta:num(o?.d),gamma:num(o?.g),theta:num(o?.t),vega:num(o?.v),oi:num(ticker.stats?.oi)});
     stream.last=Date.now();
+    deriveFailures=0;
     stream.paint??=setTimeout(()=>{
       stream.paint=null;
       if(deriveStream!==stream || !ladderOpen()) return;

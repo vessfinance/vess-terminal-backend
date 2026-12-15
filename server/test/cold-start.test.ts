@@ -86,3 +86,25 @@ it('reports an empty perps warm-up as temporary and recovers on the next load', 
   await ratesCache.get();
   expect((await app.request('/ready')).status).toBe(200);
 });
+
+it('shares a cold market refresh across 300 simultaneous readers', async () => {
+  vi.resetModules();
+  const { createApp } = await import('../src/app.js');
+  const fresh = createApp();
+  feeds.gtrade.mockResolvedValueOnce([{ v:'gtrade', px:1, s:'BTC', id:1 }]);
+  feeds.derive.resolve([{v:'derive',u:'ETH',exp:4e9,k:2100}]);
+  const calls = feeds.gtrade.mock.calls.length;
+  vi.stubGlobal('fetch', async () => Response.json({ coins: { 'coingecko:ethereum': { price: 2000 } } }));
+  try {
+    const { warmOptions } = await import('../src/services/options/index.js');
+    warmOptions();
+    await nextTurn();
+    const requests = Array.from({ length: 300 }, () =>
+      Promise.all(['/api/rates','/api/perps','/api/options?u=ETH','/api/options/rysk'].map(async path => {
+        const response = await fresh.request(path);
+        expect(response.status).toBe(200);
+      })));
+    await Promise.all(requests);
+    expect(feeds.gtrade.mock.calls.length).toBe(calls + 1);
+  } finally { vi.unstubAllGlobals(); }
+});

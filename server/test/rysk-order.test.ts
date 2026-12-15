@@ -3,9 +3,9 @@ import { runInNewContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
 
 // Exercise the browser's wire format without opening a socket or using a wallet.
-const source = readFileSync(new URL('../../rysk.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../runtime.js', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('../../rysk.js', import.meta.url), 'utf8');
 const gas = vi.fn();
-const api = runInNewContext(source + '\nRysk', { crypto, fetch: gas, AbortSignal, setTimeout, clearTimeout, WebSocket: { OPEN: 1 } });
+const api = runInNewContext(source + '\nRysk', { URL, crypto, fetch: gas, AbortSignal, setTimeout, clearTimeout, WebSocket: { OPEN: 1 } });
 const asset = '0x5555555555555555555555555555555555555555';
 const usd = '0xb88339cb7199b77e23db6e890353e22632ba630f';
 const taker = '0x' + '11'.repeat(20);

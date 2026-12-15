@@ -92,8 +92,41 @@ const pxWire = (px, szDecimals) => wire(Number.isInteger(px) ? px : +(+(+px).toP
 const szWire = (sz, szDecimals) => wire(Math.floor(sz * 10 ** szDecimals + 1e-9) / 10 ** szDecimals);
 
 // ---------- REST ----------
+// Leave headroom for the exchange UI and signed actions on the same IP. Only
+// timestamps and weights are shared across tabs, never requests or account data.
+const budgetKey = 'vess-hl-reads-v1';
+let localBudget = { until: 0, reads: [] };
+function updateBudget(weight, pause = 0) {
+  const update = () => {
+    const now = Date.now();
+    let state = localBudget;
+    try {
+      const saved = JSON.parse(root.localStorage.getItem(budgetKey));
+      if (Array.isArray(saved?.reads) && Number.isFinite(saved.until)) state = saved;
+    } catch { /* Storage can be disabled. */ }
+    state.reads = state.reads.filter(r => r?.[0] > now - 60000 && r[0] <= now && Number.isFinite(r[1]));
+    if (pause) state.until = Math.max(state.until, pause);
+    if (weight && (state.until > now || state.reads.reduce((sum, r) => sum + r[1], weight) > 480))
+      throw Error('Hyperliquid data refresh paused. Retrying shortly.');
+    if (weight) state.reads.push([now, weight]);
+    localBudget = state;
+    try { root.localStorage.setItem(budgetKey, JSON.stringify(state)); } catch { /* Use memory. */ }
+  };
+  return root.navigator?.locks ? root.navigator.locks.request(budgetKey, update) : update();
+}
+function readWeight(type) {
+  if (['l2Book', 'clearinghouseState', 'spotClearinghouseState', 'allMids', 'orderStatus', 'exchangeStatus'].includes(type)) return 2;
+  if (type === 'userFills' || type === 'userNonFundingLedgerUpdates') return 120; // up to 2000 rows
+  if (type === 'candleSnapshot') return 26; // 300 bars plus current
+  return 20;
+}
 async function post(path, body, signal) {
+  if (path === '/info') await updateBudget(readWeight(body.type));
   const r = await fetch(HL.api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (r.status === 429) {
+    const retry = r.headers.get('retry-after');
+    await updateBudget(0, Number(retry) > 0 ? Date.now() + Number(retry) * 1000 : Date.parse(retry) || Date.now() + 60000);
+  }
   if (path === '/info' && !r.ok) throw new Error(`Hyperliquid data unavailable (HTTP ${r.status})`);
   const t = await r.text(); let j; try { j = JSON.parse(t); } catch { throw new Error(`Hyperliquid ${r.status}: ${t.slice(0, 160)}`); }
   return j;

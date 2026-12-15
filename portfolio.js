@@ -146,7 +146,7 @@ const Portfolio = (() => {
     const signal = AbortSignal.timeout(18000);
     let next;
     for (let page = 0; page < 20; page++) {
-      const res = await fetch(base + (next ? '&next=' + encodeURIComponent(next) : ''), { signal });
+      const res = await venueFetch(base + (next ? '&next=' + encodeURIComponent(next) : ''), { signal });
       if (!res.ok) throw Error('Token index unavailable');
       const result = await res.json();
       for (const row of result.items) {
@@ -182,7 +182,7 @@ const Portfolio = (() => {
     const signal = AbortSignal.timeout(5500);
     await parallel(batches, 3, async batch => {
       try {
-        const res = await fetch('https://coins.llama.fi/prices/current/' + batch.join(','), { signal });
+        const res = await venueFetch('https://coins.llama.fi/prices/current/' + batch.join(','), { signal });
         if (!res.ok) return;
         const { coins } = await res.json();
         for (const key of batch) {

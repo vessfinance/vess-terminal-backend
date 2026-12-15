@@ -3,12 +3,12 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { walletCatalog } from '../src/services/portfolio.js';
 
-const source = readFileSync(new URL('../../portfolio.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../../runtime.js', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('../../portfolio.js', import.meta.url), 'utf8');
 const owner = '0x' + 'ab'.repeat(20), address = '0x' + 'cd'.repeat(20), zero = '0x' + '0'.repeat(40);
 const token = { chainId: 1, address, amt: 10, decimals: 6, symbol: 'USDC', usd: 10 };
 function client(extra = {}) {
   return runInNewContext(source + '\nPortfolio', {
-    setTimeout, clearTimeout, AbortSignal, fmtAmt: String, chainLabel: String, same: (a: string, b: string) => a.toLowerCase() === b.toLowerCase(),
+    URL, setTimeout, clearTimeout, AbortSignal, fmtAmt: String, chainLabel: String, same: (a: string, b: string) => a.toLowerCase() === b.toLowerCase(),
     ethers: { ZeroAddress: zero, formatUnits: (raw: string, d: number) => Number(raw) / 10 ** d }, ...extra,
   });
 }

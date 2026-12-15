@@ -14,23 +14,14 @@ const pos = (x: unknown) => {
 }; // venues send "0" / "" for an empty side
 // ---------- Derive (JSON-RPC v3). Each underlying lives in a risk universe with its own manager (subaccount). ----------
 const DERIVE = 'https://api.derive.xyz/v3';
-// Derive allows 5 public requests/s per IP: every call goes through one queue spaced 250 ms apart
-let deriveQ: Promise<unknown> = Promise.resolve();
-function paced<T>(f: () => Promise<T>): Promise<T> {
-  const start = deriveQ;
-  deriveQ = start.then(() => new Promise((resolve) => setTimeout(resolve, 250)));
-  return start.then(f);
-}
 const derive = <T>(method: string, params: object) =>
-  paced(() =>
-    fetchJson<{ result?: T; error?: { message: string } }>(`${DERIVE}/${method}`, {
-      body: params,
-      timeoutMs: 15_000,
-    }).then((r) => {
-      if (!r.result) throw new Error(`derive ${method}: ${r.error?.message ?? 'no result'}`);
-      return r.result;
-    }),
-  );
+  fetchJson<{ result?: T; error?: { message: string } }>(`${DERIVE}/${method}`, {
+    body: params,
+    timeoutMs: 15_000,
+  }).then((r) => {
+    if (!r.result) throw new Error(`derive ${method}: ${r.error?.message ?? 'no result'}`);
+    return r.result;
+  });
 
 interface DInstrument {
   instrument_name: string;

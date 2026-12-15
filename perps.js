@@ -42,7 +42,10 @@ function chartSrc(r) {
 }
 
 // ---------- data ----------
-async function loadAgg() {
+function loadAgg() {
+  return pp.aggPending ??= fetchAgg().finally(() => { pp.aggPending = null; });
+}
+async function fetchAgg() {
   const d = await apiJson('/api/perps').catch(error=>{pp.marketError=true; sourceStatus(); throw error;});
   pp.marketError=false;
   if (!d.rows) throw new Error(d.error?.message || 'No perp markets available');
@@ -52,13 +55,19 @@ async function loadAgg() {
   if (!pp.markets.length) for (const r of d.rows) if (r.v === 'hl' && !r.dex) pp.markets.push({ name: r.id, i: r.a, dex: '', szDecimals: r.sz, maxLeverage: r.lev, onlyIsolated: r.iso,
     markPx: String(r.px), midPx: String(r.px), oraclePx: String(r.px), prevDayPx: String(r.ch != null ? r.px / (1 + r.ch) : r.px), funding: String((r.fl || 0) / 8760),
     dayNtlVlm: String(r.vol || 0), openInterest: String((r.oi || 0) / r.px), seeded: true });
+  return d;
 }
 let dexIdx = null;
-async function loadMarkets(dex = curDex()) {
+const marketReads = new Map();
+function loadMarkets(dex = curDex()) {
+  if (!marketReads.has(dex)) marketReads.set(dex, fetchMarkets(dex).finally(() => marketReads.delete(dex)));
+  return marketReads.get(dex);
+}
+async function fetchMarkets(dex) {
   if (dex && !dexIdx) dexIdx = Object.fromEntries((await HL.info({ type: 'perpDexs' })).map((d, i) => [d?.name || '', i]));
   const [meta, ctx] = await HL.info(dex ? { type: 'metaAndAssetCtxs', dex } : { type: 'metaAndAssetCtxs' });
   const k = dex ? dexIdx[dex] : 0; // HIP-3 asset id = 100000 + dex index × 10000 + index in that dex
-  const ms = meta.universe.map((u, i) => ({ ...u, i: dex ? 100000 + k * 10000 + i : i, dex, ...ctx[i] })).filter(m => !m.isDelisted && m.markPx);
+  const ms = meta.universe.map((u, i) => ({ ...u, i: dex ? 100000 + k * 10000 + i : i, dex, ...ctx[i], updated: Date.now() })).filter(m => !m.isDelisted && m.markPx);
   pp.markets = [...pp.markets.filter(m => (m.dex || '') !== dex), ...ms];
   for (const m of ms) pp.mids[m.name] = m.midPx || m.markPx;
 }
@@ -97,13 +106,19 @@ async function loadUser(force = true) {
   if (!account) return;
   const user = account.toLowerCase(), dex = curDex();
   const sync = pp.sync ??= { pending: new Map(), failed: new Set(), orders: {} };
+  sync.checked ??= new Map();
+  const due = (key, interval) => {
+    if (!force && Date.now() - (sync.checked.get(key) ?? -Infinity) < interval) return false;
+    sync.checked.set(key, Date.now());
+    return true;
+  };
   const info = (type, d) => HL.info({ type, user, ...(d ? { dex: d } : {}) }, AbortSignal.timeout(6000));
   const tasks = [];
-  if (pp.userFor !== user) {
+  if (pp.userFor !== user && due('settings', 15000)) {
     tasks.push(refreshHl(sync, 'settings', () => Promise.all([
-      info('userFees').catch(() => null), info('extraAgents').catch(() => []),
-      HL.info({ type: 'maxBuilderFee', user, builder: BUILDER }, AbortSignal.timeout(6000)).catch(() => 0),
-      info('userAbstraction').catch(() => null),
+      info('userFees'), info('extraAgents'),
+      HL.info({ type: 'maxBuilderFee', user, builder: BUILDER }, AbortSignal.timeout(6000)),
+      info('userAbstraction'),
     ]), ([fee, agents, approved, mode]) => {
       if (fee?.userCrossRate) pp.fee = +fee.userCrossRate;
       const key = agentKey();
@@ -118,6 +133,7 @@ async function loadUser(force = true) {
     if(!force && Date.now()-(sync.streamAt?.get(d)||0)<12000) continue;
     if(!force && d && !pp.dst[d]?.assetPositions?.length && !aggRows().some(row=>row.dex===d) && d!==dex) continue;
     const previous = pp.dst[d];
+    if (d && d !== dex && previous && !previous.assetPositions.length && !due('idle:' + d, 30000)) continue;
     const snapshot = async () => {
       const state = await info('clearinghouseState', d);
       if (!Array.isArray(state?.assetPositions) || state.marginSummary?.accountValue == null ||
@@ -141,6 +157,7 @@ async function loadUser(force = true) {
     }, force));
   }
   for (const d of new Set(['', dex, ...Object.keys(sync.orders).filter(d => sync.orders[d].length)])) {
+    if (!due('orders:' + d, 30000)) continue;
     tasks.push(refreshHl(sync, 'orders:' + d, () => info('frontendOpenOrders', d), orders => {
       if (!Array.isArray(orders)) throw Error('Incomplete orders');
       sync.orders[d] = orders;
@@ -195,7 +212,10 @@ const ready = () => !!account && pp.agentOk && !!agentKey() && (!pp.builderOk ||
 async function tick() {
   if (document.body.dataset.view !== 'perps' || document.visibilityState !== 'visible') return;
   try {
-    await Promise.all([Date.now() - pp.aggAt > 15e3 ? loadAgg() : null, loadMarkets(), loadUser(false), checkBuilder(), loadPools(), pp.tab === 'hist' && account ? loadFills() : null]);
+    const m = market();
+    await Promise.all([Date.now() - pp.aggAt > 15e3 ? loadAgg() : null,
+      pp.sel.v === 'hl' && (!m?.updated || Date.now() - m.updated >= 15000) ? loadMarkets() : null,
+      loadUser(false), checkBuilder(), loadPools(), pp.tab === 'hist' && account ? loadFills() : null]);
     renderPerps(true);
   } catch (e) { console.warn('[perps]', e.message); }
 }
@@ -303,9 +323,11 @@ async function depositHL() {
 }
 
 async function loadFills() {
-  const owner = account;
-  const fills = owner ? (await HL.info({ type: 'userFills', user: owner.toLowerCase() })).slice(0, 50) : [];
-  if (account === owner) pp.fills = fills;
+  const owner = account, sync = pp.sync;
+  if (!owner || !sync || Date.now() - (sync.fillsAt ?? -Infinity) < 60000) return;
+  sync.fillsAt = Date.now();
+  await refreshHl(sync, 'fills', () => HL.info({ type: 'userFills', user: owner.toLowerCase() }),
+    fills => { pp.fills = fills.slice(0, 50); });
 }
 
 // ---------- pool venue actions (GMX, gTrade on Arbitrum) ----------
@@ -327,13 +349,18 @@ async function poolClose(p) {
   busy = false; await loadPools(true).catch(refreshFailed); renderPerps();
 }
 
-// ---------- live data: Hyperliquid websocket (trades, candles) + book polling ----------
-let ws = null, wsSubs = [], wsPing = null;
+// ---------- live data: Hyperliquid streams with bounded REST fallback ----------
+let ws = null, wsSubs = [], wsPing = null, wsRetry = null, wsFailures = 0, wsStart = 0;
 const subsFor=()=>{
   const row=selRow(), coin=row && chartSrc(row)?.hl;
   const subs=account?[{type:'allDexsClearinghouseState',user:account.toLowerCase()}]:[];
+  if (account) {
+    const user = account.toLowerCase();
+    for (const dex of new Set(['', curDex()])) subs.push({ type: 'openOrders', user, dex });
+    if (pp.tab === 'hist') subs.push({ type: 'userFills', user });
+  }
   if(coin) subs.push({type:'candle',coin,interval:pp.tf});
-  if(isHl(row)) subs.push({type:'trades',coin:row.id},{type:'l2Book',coin:row.id});
+  if(isHl(row)) subs.push({type:'trades',coin:row.id},{type:'l2Book',coin:row.id},{type:'activeAssetCtx',coin:row.id});
   return subs;
 };
 let bookTimer = null, bookBusy = false, bookN = 0;
@@ -341,21 +368,34 @@ async function pollBook() {
   const r = selRow();
   if (bookBusy || document.visibilityState !== 'visible' || !r || isPool(r)) return;
   if(isHl(r) && pp.streamCoin===r.id && Date.now()-pp.bookAt<8000) return;
-  if (!isHl(r) && bookN++ % 2) return; // other venues: every 2 s
+  if (bookN++ % 4) return;
   bookBusy = true; const key = r.v + r.id;
   try {
     const b = isHl(r) ? (await HL.info({ type: 'l2Book', coin: r.id }))?.levels : await extBook(r);
-    if (b && key === pp.sel.v + pp.sel.id) { pp.book = b; if (!bookRaf) bookRaf = requestAnimationFrame(() => { bookRaf = 0; renderBook(); renderTicket(); }); }
+    if (b && key === pp.sel.v + pp.sel.id && !(isHl(r) && pp.streamCoin === r.id && Date.now() - pp.bookAt < 8000)) { pp.book = b; if (!bookRaf) bookRaf = requestAnimationFrame(() => { bookRaf = 0; renderBook(); renderTicket(); }); }
   } catch (error) { console.warn('Order book delayed',userError(error)); } finally { bookBusy = false; }
 }
 function wsSync() {
-  const want = document.body.dataset.view === 'perps' ? subsFor() : [], k = s => JSON.stringify(s);
-  if (!want.length) { if (ws && document.body.dataset.view !== 'perps') { ws.onclose = null; ws.close(); ws = null; clearInterval(wsPing); wsSubs = []; } else if (ws?.readyState === 1) { for (const s of wsSubs) ws.send(JSON.stringify({ method: 'unsubscribe', subscription: s })); wsSubs = []; } return; }
+  const want = document.body.dataset.view === 'perps' && document.visibilityState === 'visible' ? subsFor() : [], k = s => JSON.stringify(s);
+  if (!want.length) {
+    if (ws) { ws.onclose = null; ws.close(); ws = null; clearInterval(wsPing); wsSubs = []; }
+    return;
+  }
+  if (wsRetry) return;
   if (!ws) {
+    const wait = wsStart + 3000 - Date.now();
+    if (wait > 0) {
+      wsRetry = setTimeout(() => { wsRetry = null; wsSync(); }, wait);
+      return;
+    }
+    wsStart = Date.now();
     ws = new WebSocket('wss://api.hyperliquid.xyz/ws'); wsSubs = [];
     ws.onopen = () => wsSync();
     ws.onmessage = e => {if(e.target!==ws) return; try { onWs(JSON.parse(e.data)); } catch (error) { console.warn('Invalid market update',error); }};
-    ws.onclose = () => { ws = null; clearInterval(wsPing); setTimeout(wsSync, 2000); }; // reconnect while on Perps
+    ws.onclose = () => {
+      ws = null; clearInterval(wsPing);
+      wsRetry = setTimeout(() => { wsRetry = null; wsSync(); }, Math.min(60000, 2000 * 2 ** wsFailures++) + Math.random() * 1000);
+    };
     wsPing = setInterval(() => ws?.readyState === 1 && ws.send('{"method":"ping"}'), 45e3);
     return;
   }
@@ -364,10 +404,39 @@ function wsSync() {
   for (const s of want) if (!wsSubs.some(w => k(w) === k(s))) ws.send(JSON.stringify({ method: 'subscribe', subscription: s }));
   wsSubs = want;
 }
+document.addEventListener('visibilitychange', wsSync);
 let bookRaf = 0;
 function onWs(msg) {
   const d = msg.data, r = selRow(), src = r && chartSrc(r);
-  if(msg.channel==='l2Book' && isHl(r) && d.coin===r.id && d.levels?.length===2) {
+  if (msg.channel === 'activeAssetCtx' && isHl(r) && d.coin === r.id && +d.ctx?.markPx > 0) {
+    const m = market(d.coin);
+    if (!m) return;
+    wsFailures = 0;
+    // Update only live fields. Never overwrite asset IDs or precision from a price stream.
+    for (const field of ['markPx','midPx','oraclePx','funding','openInterest','dayNtlVlm','prevDayPx']) {
+      if (d.ctx[field] != null && Number.isFinite(+d.ctx[field])) m[field] = d.ctx[field];
+    }
+    m.updated = Date.now();
+    pp.mids[m.name] = d.ctx.midPx || m.markPx;
+  } else if (msg.channel === 'openOrders' && account && pp.sync && d.user?.toLowerCase() === account.toLowerCase()) {
+    const dex = d.dex, sync = pp.sync;
+    if (!hlDexes().includes(dex) || !Array.isArray(d.orders) || !d.orders.every(o => o?.coin && o.oid != null && o.sz && o.limitPx)) return;
+    sync.pending.delete('orders:' + dex);
+    sync.failed.delete('orders:' + dex);
+    sync.checked.set('orders:' + dex, Date.now());
+    sync.orders[dex] = d.orders;
+    pp.orders = Object.values(sync.orders).flat();
+    if (document.body.dataset.view === 'perps') renderPositions2();
+  } else if (msg.channel === 'userFills' && account && pp.sync && d.user?.toLowerCase() === account.toLowerCase() && Array.isArray(d.fills)) {
+    const sync = pp.sync;
+    sync.pending.delete('fills');
+    sync.failed.delete('fills');
+    sync.fillsAt = Date.now();
+    const fills = new Map((d.isSnapshot ? [] : pp.fills).map(f => [f.tid, f]));
+    for (const f of d.fills) if (f?.tid != null && f.coin && f.time) fills.set(f.tid, f);
+    pp.fills = [...fills.values()].sort((a,b) => b.time - a.time).slice(0,50);
+    if (document.body.dataset.view === 'perps') renderPositions2();
+  } else if(msg.channel==='l2Book' && isHl(r) && d.coin===r.id && d.levels?.length===2) {
     pp.book=d.levels; pp.streamCoin=d.coin; pp.bookAt=Date.now();
     if(!bookRaf) bookRaf=requestAnimationFrame(()=>{bookRaf=0; renderBook(); renderTicket();});
   } else if(msg.channel==='allDexsClearinghouseState' && account && d.user?.toLowerCase()===account.toLowerCase() && pp.sync) {
@@ -443,7 +512,7 @@ async function loadChart(r) {
   if (!src) { tvC.setData([]); tvV.setData([]); $('ppOhlc').textContent = 'No price chart for this market.'; return; }
   let c;
   if (src.hl) c = (await HL.info({ type: 'candleSnapshot', req: { coin: src.hl, interval: pp.tf, startTime: Date.now() - TF_MS[pp.tf] * 300 } })).map(k => ({ ...bar(k), v: +k.v }));
-  else c = (await (await fetch(`https://arbitrum-api.gmxinfra.io/prices/candles?tokenSymbol=${encodeURIComponent(src.gmx)}&period=${pp.tf}&limit=300`)).json()).candles.reverse().map(([t, o, h, l, cl]) => ({ time: t, open: o, high: h, low: l, close: cl }));
+  else c = (await (await venueFetch(`https://arbitrum-api.gmxinfra.io/prices/candles?tokenSymbol=${encodeURIComponent(src.gmx)}&period=${pp.tf}&limit=300`)).json()).candles.reverse().map(([t, o, h, l, cl]) => ({ time: t, open: o, high: h, low: l, close: cl }));
   if (pp.chartFor !== key || !c.length) return; // switched again while loading
   chartDec = decOf(c.at(-1).close); chartName = src.hl ? src.hl : src.gmx;
   tvC.applyOptions({ priceFormat: { type: 'price', precision: chartDec, minMove: 10 ** -chartDec } });
@@ -669,6 +738,8 @@ function renderPositions2() {
   if(poolErrors.length) notices.push(poolErrors.join(', ')+' delayed. Showing last known values. Retrying…');
   if (delayed.length) notices.push(`Hyperliquid updates delayed (${delayed.join(', ')}). ${pos.length ? 'Showing last known positions. ' : ''}Retrying…`);
   if (failed.has('spot')) notices.push('USDC balance delayed. Retrying…');
+  if (failed.has('settings')) notices.push('Account settings delayed. Retrying…');
+  if (failed.has('fills') && pp.tab === 'hist') notices.push('Trade history delayed. Retrying…');
   if (ordersDelayed && pp.tab === 'ord') notices.push('Open orders delayed. Retrying…');
   $('ppSync').hidden = !account || !notices.length;
   $('ppSync').textContent = notices.join(' ');
@@ -807,7 +878,7 @@ document.querySelectorAll('#ppSide button').forEach(b => b.onclick = () => { pp.
 document.querySelectorAll('#ppType button').forEach(b => b.onclick = () => { pp.type = b.dataset.v; if (pp.type === 'limit' && !$('ppPx').value) $('ppPx').value = (+midOf(market())).toFixed(dec(market())); renderTicket(); });
 document.querySelectorAll('#ppSlip button').forEach(b => b.onclick = () => { pp.pslip = +b.dataset.s; renderTicket(); });
 document.querySelectorAll('#ppTf button').forEach(b => b.onclick = () => { pp.tf = b.dataset.tf; document.querySelectorAll('#ppTf button').forEach(x => x.classList.toggle('on', x === b)); renderPerps(); });
-document.querySelectorAll('#ppTabs button').forEach(b => b.onclick = async () => { pp.tab = b.dataset.t; if (pp.tab === 'hist') await loadFills().catch(() => {}); renderPositions2(); });
+document.querySelectorAll('#ppTabs button').forEach(b => b.onclick = async () => { pp.tab = b.dataset.t; wsSync(); if (pp.tab === 'hist') await loadFills().catch(() => {}); renderPositions2(); });
 document.querySelectorAll('#ppBookTabs button').forEach(b => b.onclick = () => { pp.bookTab = b.dataset.t; renderBook(); });
 $('ppBook').onclick = e => { const r = e.target.closest('[data-px]'); if (!r || !isHl(selRow())) return; pp.type = 'limit'; $('ppPx').value = r.dataset.px; renderTicket(); }; // click a level → limit at that price
 $('ppMid').onclick = () => { $('ppPx').value = (+midOf(market())).toFixed(dec(market())); renderTicket(); };

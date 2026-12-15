@@ -771,7 +771,7 @@ const KYBER = {
 async function kyberFetch(url, opts) {
   for (let i = 0; ; i++) {
     try {
-      const r = await fetch(url, opts);
+      const r = await venueFetch(url, opts);
       if (r.status !== 429) return r.json();
     } catch {}
     if (i === 4) throw new Error('The swap service (KyberSwap) is busy. Wait ten seconds and try again.');

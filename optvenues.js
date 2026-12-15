@@ -38,7 +38,66 @@ async function deriveSignAction(signer, a) {
   return signer.signTypedData(DERIVE.domain, DERIVE.types, { subaccountId: BigInt(a.subaccountId), nonce: BigInt(a.nonce), module: a.module, data: a.data, expiry: BigInt(a.expiry), owner: a.owner, signer: a.signer });
 }
 async function deriveHeaders(wallet, signer) { const ts = String(Date.now()); return { 'x-derivewallet': wallet, 'x-derivetimestamp': ts, 'x-derivesignature': await signer.signMessage(ts) }; }
+// Public portfolio lookups share one short-lived browser connection. This keeps
+// 300 different wallets from competing for the server's 5 public requests/s.
+let publicSocket, publicId = 0, closeTimer, offlineUntil = 0, nextRead = 0;
+const pending = new Map(), lookups = new Map();
+function publicLookup(method, params) {
+  const key = JSON.stringify([method, params]);
+  if (lookups.has(key)) return lookups.get(key);
+  const read = new Promise((resolve, reject) => {
+    clearTimeout(closeTimer);
+    if (!publicSocket) {
+      const ws = publicSocket = new root.WebSocket('wss://api.derive.xyz/v3/ws');
+      ws.onclose = () => {
+        if (ws !== publicSocket) return;
+        publicSocket = null;
+        offlineUntil = Date.now() + 30000;
+        for (const done of pending.values()) done(null);
+      };
+      ws.onmessage = event => {
+        if (ws !== publicSocket) return;
+        let data;
+        try { data = JSON.parse(event.data); } catch { return; }
+        pending.get(data?.id)?.(data);
+      };
+    }
+    const ws = publicSocket, id = ++publicId;
+    let timer;
+    const done = message => {
+      if (!pending.delete(id)) return;
+      clearTimeout(timer);
+      if (!pending.size && ws === publicSocket) closeTimer = setTimeout(() => {
+        publicSocket = null;
+        ws.close();
+      }, 15000);
+      if (!message) {
+        offlineUntil = Date.now() + 30000;
+        resolve(deriveRelayCall(method, params, {}));
+      } else if (message.error) reject(Error('Derive: ' + message.error.message));
+      else resolve(message.result);
+    };
+    pending.set(id, done);
+    timer = setTimeout(() => done(null), 6000);
+    const send = () => {
+      if (!pending.has(id)) return;
+      const wait = nextRead - Date.now();
+      if (wait > 0) return setTimeout(send, wait);
+      nextRead = Date.now() + 260;
+      try { ws.send(JSON.stringify({ id, method, params })); } catch { done(null); }
+    };
+    if (ws.readyState === 1) send();
+    else ws.addEventListener('open', send, { once: true });
+  }).finally(() => lookups.delete(key));
+  lookups.set(key, read);
+  return read;
+}
 async function deriveCall(method, params, headers = {}) {
+  if (root.location && root.WebSocket && Date.now() >= offlineUntil && !Object.keys(headers).length &&
+      ['public/get_subaccounts', 'public/margin_watch'].includes(method)) return publicLookup(method, params);
+  return deriveRelayCall(method, params, headers);
+}
+async function deriveRelayCall(method, params, headers) {
   const r = await fetch(`${API}/api/derive/${method}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(params) });
   const j = await r.json().catch(() => ({}));
   if (j.result !== undefined) return j.result;
