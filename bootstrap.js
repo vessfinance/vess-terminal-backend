@@ -54,7 +54,7 @@ $('collateral').oninput = () => {
 };
 // poll only while the tab is visible; the CDN copy changes at most once a minute
 renderPositions();
-load();
+const initialRates = load();
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && load());
 
 void Wallets.resume();

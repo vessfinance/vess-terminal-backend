@@ -14,6 +14,40 @@ function client(extra = {}) {
 }
 
 describe('Home portfolio', () => {
+  it('keeps the shimmer until the last source settles, then labels missing data', async () => {
+    const homeJs = readFileSync(new URL('../../home.js', import.meta.url), 'utf8');
+    const field = () => ({
+      value: '', innerHTML: '', textContent: '', hidden: false, classList: { toggle() {} },
+      closest() { return this; }, querySelectorAll: () => [], replaceChildren() {},
+      querySelector() { return this.innerHTML.includes('pf-shimmer'); },
+    });
+    const nodes: Record<string, ReturnType<typeof field>> = {};
+    const $ = (id: string) => nodes[id] ??= field();
+    let finishRates!: () => void;
+    const initialRates = new Promise<void>(resolve => { finishRates = resolve; });
+    const app = runInNewContext(homeJs.split('async function homeManage')[0] +
+      '\n scanChain = async () => chain; const done = loadHome(); ({home,renderHome,done})', {
+      $, document: { body: { dataset: { view: 'home' } }, querySelectorAll: () => [] },
+      Portfolio: client(), account: owner, data: { rates: [{}] }, FORK: true, chainLabel: String,
+      initialRates, performance, measure() {}, requestAnimationFrame() {},
+      chain: { tokens: [token], loans: [], deposits: [], pt: [], missing: ['loans'] },
+      renderMap() {}, esc: String, fits: vi.fn(), money: String, ethers: { ZeroAddress: zero },
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(app.home.chains[1].tokens).toContain(token);
+    app.renderHome();
+    expect($('hPortfolio').innerHTML).toContain('pf-shimmer');
+    expect($('hPortfolio').innerHTML).not.toContain('$10');
+    expect($('hBalances').innerHTML).not.toContain('USDC');
+    finishRates();
+    await app.done;
+    app.renderHome();
+    expect($('hPortfolio').innerHTML).toContain('$10.00');
+    expect($('hPortfolio').innerHTML).toContain('partial');
+    expect($('hBalances').innerHTML).toContain('USDC');
+    expect($('hNote').textContent).toContain('1 (loans)');
+  });
+
   it('reads USDC and FLUID without waiting for a catalog, index or price service', async () => {
     const usdc = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
     const fluid = '0x6f40d4a6237c257fff2db00fa0510deeecd303eb';

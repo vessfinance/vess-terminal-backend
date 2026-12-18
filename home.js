@@ -55,7 +55,8 @@ async function loadHome() {
   };
   const warn = name => run.issues.add(name);
   const add = row => { run.exchanges.push(row); paint(); };
-  const tasks = [];
+  // The first rates response can trigger a rescan for loans and deposits.
+  const tasks = [initialRates];
   if (!FORK) {
     const markets = loadAgg();
     tasks.push(Portfolio.earlyBalances(owner, t => {
@@ -114,7 +115,7 @@ function homeItems() {
   return items;
 }
 
-function renderBreakdown(rows) {
+function renderBalanceTabs() {
   const exchangesOnly = $('hChain').value === 'exchanges';
   const scope = exchangesOnly ? 'all' : home.scope || 'wallet';
   $('hBalanceTabs').hidden = exchangesOnly;
@@ -123,6 +124,10 @@ function renderBreakdown(rows) {
     button.classList.toggle('on', active);
     button.setAttribute('aria-pressed', String(active));
   }
+  return scope;
+}
+
+function renderBreakdown(rows, scope) {
   const query = $('hSearch').value.trim().toLowerCase();
   const shown = rows.filter(t => (scope === 'all' || t.kind === 'w') &&
     (!query || [t.symbol, t.source, t.address].some(s => s?.toLowerCase().includes(query))));
@@ -131,7 +136,7 @@ function renderBreakdown(rows) {
   const empty = $('hBalanceState');
   empty.hidden = !!shown.length;
   empty.textContent = !account ? 'Connect a wallet to view your tokens.' :
-    home.loading ? 'Checking token balances…' : query ? 'No matches. Try another symbol or network.' :
+    query ? 'No matches. Try another symbol or network.' :
     scope === 'wallet' && rows.length ? 'No wallet tokens found. Select All holdings to see your other balances.' :
     home.issues.size ? 'No balances returned. Some sources were unavailable. Refresh to retry.' : 'No balances found for this selection.';
   const labels = { w: '', x: '', s: 'Supplied · ', d: 'Borrowed · ' };
@@ -178,6 +183,24 @@ function renderComparisons(items) {
   });
 }
 
+function renderHomeLoading() {
+  const summary = $('hPortfolio');
+  // Keep the same placeholders mounted as each source reports progress.
+  if (summary.querySelector('.pf-shimmer')) return;
+  const bar = '<span class="pf-shimmer" aria-hidden="true"></span>';
+  summary.innerHTML = `<div class="muted" style="font-size:13px">Net worth · updating</div>
+    <div class="pf-net">${bar}</div>
+    <div class="pf-split">${[['w','Wallet'],['x','Exchanges'],['s','Supplied'],['d','Borrowed']].map(([key,label]) =>
+      `<span class="${key}">${label}<b>${bar}</b></span>`).join('')}</div>
+    <div class="stack">${bar}</div>`;
+  $('hIdeas').hidden = $('hNote').hidden = $('hBalanceState').hidden = true;
+  $('hTokTotal').innerHTML = $('hExchangeTotal').innerHTML = bar;
+  $('hBalances').innerHTML = `<li class="pf-line" aria-hidden="true"><span class="pf-asset">${bar}${bar}</span><span class="pf-qty">${bar}</span><span class="pf-value">${bar}</span></li>`.repeat(3);
+  $('hExchanges').innerHTML = `<li aria-hidden="true">${bar}${bar}</li>`.repeat(3);
+  $('hTabs').replaceChildren();
+  $('hRows').innerHTML = `<tr aria-hidden="true"><td colspan="7">${bar}</td></tr>`;
+}
+
 function renderHome() {
   if (home.owner !== account) {
     home = emptyHome(account);
@@ -189,7 +212,7 @@ function renderHome() {
   if (!account) return renderMap();
   const panel = $('homeView');
   if (!home.loading && (!home.at || home.dirty)) loadHome();
-  const all = Portfolio.merge(home.index, home.chains);
+  const all = home.loading ? [] : Portfolio.merge(home.index, home.chains);
   const sel = $('hChain'), cur = sel.value;
   const nets = new Set([...home.ids.map(String), ...all.map(t => String(t.chainId)), ...home.fixed.map(p => String(p.chain_id))]);
   const active = new Set(all.map(t => String(t.chainId)));
@@ -200,11 +223,23 @@ function renderHome() {
     .map(id => '<option value="' + Number(id) + '">' + esc(chainLabel(+id)) + '</option>').join('')
     + (account && !FORK ? '<option value="exchanges">Exchanges only</option>' : '');
   sel.value = cur;
-  const want = sel.value, items = homeItems();
+  const want = sel.value, scope = renderBalanceTabs();
+  $('hExchangePanel').hidden = !!FORK || !!(want && want !== 'exchanges');
+  $('hRows').closest('section').hidden = want === 'exchanges';
+  panel.classList.toggle('no-exchanges', $('hExchangePanel').hidden);
+  $('hRefresh').disabled = home.loading;
+  $('hPortfolio').ariaBusy = String(home.loading);
+  if (home.loading) {
+    $('hState').textContent = 'Reading balances… ' + Object.keys(home.chains).length + '/' + home.ids.length;
+    renderHomeLoading();
+    return renderMap();
+  }
+  $('hState').textContent = 'Updated ' + home.at.toLocaleTimeString();
+  const items = homeItems();
   const toks = all.filter(t => !want || String(t.chainId) === want);
   const venues = (!want || want === 'exchanges') ? home.exchanges.slice().sort((a, b) => (b.usd || 0) - (a.usd || 0)) : [];
   const balances = Portfolio.breakdown(toks, venues, items);
-  renderBreakdown(balances);
+  renderBreakdown(balances, scope);
   renderComparisons(items);
   const sum = rows => rows.reduce((a, t) => a + (t.usd ?? 0), 0);
   const supplied = sum(balances.filter(t => t.kind === 's'));
@@ -215,32 +250,23 @@ function renderHome() {
   if (home.issues.size) notes.push('Incomplete data for ' + [...home.issues].join(', ') + '. Refresh to retry.');
   if (missing) notes.push(missing + ' unpriced balance' + (missing === 1 ? '' : 's') + ' excluded from net worth.');
   if (account && want !== 'exchanges' && !data.rates.length) notes.push('Credit markets pending.');
-  const scanned = Object.keys(home.chains).length;
-  $('hState').textContent = home.loading ? 'Reading balances… ' + scanned + '/' + home.ids.length : home.at ? 'Updated ' + home.at.toLocaleTimeString() : '';
-  $('hRefresh').disabled = home.loading;
-
   $('hNote').hidden = !notes.length;
   $('hNote').textContent = notes.join(' ');
   const parts = [['w','Wallet',wallet], ['x','Exchanges',exchange], ['s','Supplied',supplied], ['d','Borrowed',borrowed]];
   const total = parts.reduce((a, p) => a + Math.abs(p[2]), 0) || 1;
-  const pending = home.loading && !toks.length && !venues.length && !items.length;
-  if (account) $('hPortfolio').innerHTML = `<div class="muted" style="font-size:13px">Net worth${home.loading ? ' · updating' : notes.length ? ' · partial' : ' · estimated'}</div>
-       <div class="pf-net num">${pending ? '…' : portfolioMoney(net)}</div>
+  $('hPortfolio').innerHTML = `<div class="muted" style="font-size:13px">Net worth${notes.length ? ' · partial' : ' · estimated'}</div>
+       <div class="pf-net num">${portfolioMoney(net)}</div>
        <div class="pf-split">${parts.map(([k,label,value]) => '<span class="' + k + '">' + label + '<b>' + portfolioMoney(value) + '</b></span>').join('')}</div>
        <div class="stack" aria-hidden="true">${parts.map(([k,,value]) => '<i class="' + k + '" style="width:' + Math.abs(value) / total * 100 + '%"></i>').join('')}</div>`;
-  $('hExchangePanel').hidden = !account || !!FORK || !!(want && want !== 'exchanges');
   $('hExchangeTotal').textContent = portfolioMoney(exchange);
   $('hExchanges').innerHTML = venues.map(t => `<li><span><b>${esc(t.name)}</b><small>${esc(t.detail)}</small></span><span class="num">${t.usd == null ? 'Unpriced' : money(t.usd)}</span></li>`).join('')
-    || '<li class="muted">' + (home.loading ? 'Reading accounts…' : 'No exchange balances found.') + '</li>';
-  $('hRows').closest('section').hidden = want === 'exchanges';
-  panel.classList.toggle('no-exchanges', $('hExchangePanel').hidden);
+    || '<li class="muted">No exchange balances found.</li>';
 
   // positions
   const tabs = [['all', 'All', items], ['loan', 'Loans', items.filter(x => x.type[1] !== 'dep')], ['deposit', 'Deposits', items.filter(x => x.type[1] === 'dep')]];
   $('hTabs').innerHTML = tabs.map(([k, t, l]) => `<button role="tab" aria-controls="homePositions" aria-selected="${home.tab===k}" tabindex="${home.tab===k?0:-1}" type="button" data-t="${k}" class="${home.tab === k ? 'on' : ''}">${t}<em>${l.length}</em></button>`).join('');
   const shown = tabs.find(t => t[0] === home.tab)[2];
-  $('hRows').innerHTML = home.loading && !Object.keys(home.chains).length ? `<tr><td colspan="7" class="empty">Reading every network…</td></tr>`
-    : !shown.length ? `<tr><td colspan="7" class="empty">No ${home.tab === 'all' ? 'positions' : home.tab === 'loan' ? 'loans' : 'deposits'} yet${want ? ' on this network' : ''}. <a class="link" href="#lend">Earn on stablecoins</a> or <a class="link" href="#borrow">borrow against ETH</a>.</td></tr>`
+  $('hRows').innerHTML = !shown.length ? `<tr><td colspan="7" class="empty">No ${home.tab === 'all' ? 'positions' : home.tab === 'loan' ? 'loans' : 'deposits'} yet${want ? ' on this network' : ''}. <a class="link" href="#lend">Earn on stablecoins</a> or <a class="link" href="#borrow">borrow against ETH</a>.</td></tr>`
     : shown.map((x, i) => { const r = x.r, lv = x.st && x.debt ? levelOf(x.st.used) : null;
         if (x.kind === 'fixed') return `<tr>
           <td class="proto"><b>Morpho Midnight</b><span>${esc(TENOR_NAME[x.p.chain_id] || x.p.chain_id)} · matures ${x.p.matures_at ? fxDate(x.p.matures_at) : '—'}</span></td>
