@@ -86,11 +86,13 @@ src/
 test/                 vitest: units, lib, api (offline) + live (LIVE=1)
 ```
 
-## Local funding test
+## Local transaction tests
 
-Run `npm run test:anvil` from the repository root after `npm ci` with Foundry's `anvil` on your PATH. Run `npm run test:fork` for a disposable Aave fork. It uses a public Ethereum read endpoint by default. Set `FORK_RPC_URL` for a dedicated endpoint. The fork checks its loopback Anvil endpoint and chain ID before sending any transactions. CI runs local simulations on pushes and pull requests. Manually dispatch the workflow for the network-dependent fork.
+Run `npm run test:anvil` from the repository root after `npm ci` with Foundry's `anvil` on your PATH. Run `npm run test:fork` for a disposable Aave fork. It uses a public Ethereum read endpoint by default. Run `npm run test:fork -- --arbitrum` to test reducing leverage, repaying in full and closing a WETH/USDC position on an Arbitrum fork with wallet batching disabled. You can also pass `--ethereum`, `--optimism` or `--base` instead of `--arbitrum`. Set `FORK_RPC_URL` for a dedicated endpoint on the selected network. The fork checks its loopback Anvil endpoint and chain ID before sending any transactions. CI runs local simulations on pushes and pull requests. Manually dispatch the workflow for the network-dependent fork.
 
-The test launches three isolated Anvil nodes for Ethereum, Arbitrum and Base. It exercises the browser's deposit and withdrawal actions with temporary wallets, test tokens and a local router. Checks cover signing, source debits, allowance consumption, settlement, destination receipts and final balances. Exchange responses, quotes and bridge liquidity are simulated. No mainnet keys or funds are needed.
+The repayment simulation runs the browser transaction path and the compiled one-use contract against local mock tokens, lending pools and swaps. After changing `server/Repay.sol`, run `node server/test/repay-code.mjs --write` from the repository root. `npm test` checks the shipped bytecode and runtime hash against the Solidity source.
+
+The funding test launches three isolated Anvil nodes for Ethereum, Arbitrum and Base. It exercises the browser's deposit and withdrawal actions with temporary wallets, test tokens and a local router. Checks cover signing, source debits, allowance consumption, settlement, destination receipts and final balances. Exchange responses, quotes and bridge liquidity are simulated. No mainnet keys or funds are needed.
 
 The Derive relay accepts withdrawal requests only for USDC with matching signer, recipient and wallet header. The browser verifies the signed action against the withdrawal preview and Derive authenticates the request. The offline tests also cover rejected requests, wallet changes, duplicate submissions, partial transfers, refunds and venue credit matching.
 

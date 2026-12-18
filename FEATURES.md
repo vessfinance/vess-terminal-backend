@@ -41,8 +41,12 @@ One page, no backend custody: your wallet signs transactions and can authorize s
 - Deposit and withdraw in one click; "My deposits" with live interest.
 
 ## Leverage
-- Long ETH up to ~4.1× on Aave / Spark / Morpho by looping borrow → swap → supply (no custom contracts).
-- Open, boost, reduce or close in one confirmation with compatible wallets; DeFi Saver-style overview (liq. price, net APY, exposure). Swaps via KyberSwap.
+- Long ETH up to ~4.1× on Aave / Spark / Morpho by looping borrow → swap → supply.
+- Open, boost, reduce or close in one confirmation with compatible wallets. The overview shows liquidation price, net APY and exposure.
+- **Repay from collateral** uses up to three wallet transactions across the Leverage markets. A wallet that supports atomic batching gets a single batch request. Wallets may show extra setup, multisig or network prompts. Closing returns the collateral token (usually WETH) without a separate unwrap.
+- Where available, [Aave’s repayment adapter](https://aave.com/docs/aave-v3/smart-contracts/swap-features) buys the debt through ParaSwap on Uniswap V3. The review shows the fee, maximum cost and transaction count. Approve the capped collateral receipt amount if needed, repay, then optionally withdraw.
+- Other repayments use KyberSwap. Without wallet batching, the app asks you to deploy a [one-use contract](server/Repay.sol), grant permission and execute the swaps and repayments together. Deployment costs gas even if you cancel later. The contract has no independent audit. Only the connected wallet can run it for the selected market, once, within 15 minutes. Morpho records account-wide manager permission even after the contract becomes unusable. Aave and Spark use a capped token allowance.
+- A missing route, insufficient collateral or unsafe price can prevent repayment. No failed submission is automatically retried. Opening and boosting still use the wallet’s usual confirmations.
 
 ## Fixed Rate (Morpho Midnight, via Tenor)
 - Lend or borrow USDC/WETH at a rate **locked until maturity** on Base, Ethereum and Arc: markets × maturities with lend APR, borrow APR and liquidity.

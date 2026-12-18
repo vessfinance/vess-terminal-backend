@@ -12,6 +12,8 @@ const sources = [
   'transactions',
   'sessions',
   'lev',
+  'repay-code',
+  'repay',
   'app',
   'wallet',
   'lend',

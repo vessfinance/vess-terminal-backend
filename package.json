@@ -7,11 +7,11 @@
     "dev": "npm --prefix server run dev",
     "build": "npm --prefix server run build",
     "start": "npm --prefix server start",
-    "test": "npm --prefix server test",
+    "test": "node server/test/repay-code.mjs && npm --prefix server test",
     "typecheck": "npm --prefix server run typecheck",
     "lint": "server/node_modules/.bin/biome lint .",
     "format": "server/node_modules/.bin/biome format --write .",
-    "test:anvil": "NODE_PATH=server/node_modules node server/test/funding-anvil.mjs",
+    "test:anvil": "NODE_PATH=server/node_modules node server/test/funding-anvil.mjs && node server/test/borrow-fork.mjs --local",
     "test:fork": "node server/test/borrow-fork.mjs"
   },
   "engines": {

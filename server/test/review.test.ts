@@ -86,13 +86,13 @@ it('rejects non-structured upstream responses', async () => {
   await expect(fetchJson('https://test.invalid')).rejects.toThrow(/invalid response/);
 });
 
-function wallet(atomic: boolean) {
+function wallet(atomic: boolean, capabilities?: object) {
   const request = vi.fn(async ({ method }: { method: string }) => {
     if (method === 'eth_accounts') return [owner];
     if (method === 'eth_chainId') return '0x1';
-    if (method === 'wallet_getCapabilities') return { '0x1': { atomicBatch: { supported: atomic } } };
+    if (method === 'wallet_getCapabilities') return capabilities ?? { '0x1': { atomicBatch: { supported: atomic } } };
     if (method === 'wallet_sendCalls') return { id: 'test' };
-    return { status: 100 };
+    return { status: capabilities ? 200 : 100 };
   });
   const s = { getAddress: async () => owner },
     provider = { request },
@@ -101,13 +101,14 @@ function wallet(atomic: boolean) {
     script('runtime') +
       '\n' +
       script('transactions') +
-      '\n({openBatch,flushBatch,add:label=>batch.calls.push({label,tx:{to:account,data:"0x1234"}})})',
+      '\n({openBatch,flushBatch,verify:fn=>batch.verifyDeployment=fn,add:label=>batch.calls.push({label,tx:{to:account,data:"0x1234"}})})',
     {
       ethers,
       account: owner,
       walletRevision: 1,
       FORK: 0,
       log: vi.fn(),
+      recordTransaction: vi.fn(),
       same,
       walletProvider: () => provider,
       Date,
@@ -123,6 +124,82 @@ it('blocks unexpected chains before signing', async () => {
   const { app, s, request } = wallet(true);
   await expect(app.openBatch(10, s)).rejects.toThrow(/network changed/);
   expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'wallet_sendCalls' }));
+});
+it('uses one atomic request when batching is supported across networks', async () => {
+  vi.useFakeTimers();
+  const { app, s, request, sendTx } = wallet(false, { '0x0': { atomic: { status: 'supported' } } });
+  await app.openBatch(1, s);
+  for (let i = 0; i < 18; i++) app.add('Repayment step');
+  const done = app.flushBatch('Repay');
+  await vi.advanceTimersByTimeAsync(1600);
+  await done;
+  expect(request.mock.calls.filter(([a]) => a.method === 'wallet_sendCalls')).toHaveLength(1);
+  expect(sendTx).not.toHaveBeenCalled();
+});
+it('honors a network that opts out of global batching', async () => {
+  const { app, s, sendTx } = wallet(false, {
+    '0x0': { atomic: { status: 'supported' } },
+    '0x1': { atomic: { status: 'unsupported' } },
+  });
+  await app.openBatch(1, s);
+  app.add('Repay');
+  await app.flushBatch('Repay');
+  expect(sendTx).toHaveBeenCalledTimes(1);
+});
+it('never grants manager permission after a mismatched deployment', async () => {
+  const { app, s, sendTx } = wallet(false);
+  await app.openBatch(1, s);
+  app.add('Deploy');
+  app.add('Authorize');
+  app.add('Repay');
+  app.verify(() => {
+    throw Error('Unexpected contract');
+  });
+  await expect(app.flushBatch('Repay')).rejects.toThrow(/Unexpected contract/);
+  expect(sendTx).toHaveBeenCalledTimes(1);
+});
+it('caps direct Aave repayments and validates the quote before approval', async () => {
+  const r = {
+    chainId: 42161,
+    tx: { kind: 'aave', pool: '0x794a61358d6845594f94dc1db02a252b5b4814ad' },
+    collateral: { address: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', decimals: 18 },
+    asset: { address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6, symbol: 'USDC' },
+  };
+  const quote = vi.fn().mockRejectedValue(Error('no route'));
+  let allowance = 0n;
+  class Contract {
+    getReserveData = () => ({ aToken: owner, variableDebtToken: other });
+    FLASHLOAN_PREMIUM_TOTAL = () => 5n;
+    balanceOf = () => (this.address === owner ? ethers.parseEther('1') : 1000_000000n);
+    allowance = () => allowance;
+    quoteExactOutputSingle = { staticCall: quote };
+    constructor(public address: string) {}
+  }
+  const calls: string[] = [];
+  const api = runInNewContext(['contracts', 'safety', 'lev', 'repay'].map(script).join('\n;\n') + ';repayAave', {
+    ethers: { ...ethers, Contract },
+    same,
+    POOL: [],
+    ERC20: [],
+    MAX: ethers.MaxUint256,
+    data: { ethUsd: 2000 },
+    batch: { calls },
+    send: (_label: string, _contract: unknown, fn: string) => calls.push(fn),
+    reviewAction: () => true,
+    openBatch() {},
+    flushBatch() {},
+  });
+  await expect(api(r, {}, owner, 0n, true)).resolves.toBe(false);
+  quote.mockResolvedValue(ethers.parseEther('0.8'));
+  await expect(api(r, {}, owner, 0n, true)).rejects.toThrow(/too much collateral/);
+  expect(calls).toEqual([]);
+  quote.mockResolvedValue(ethers.parseEther('0.5'));
+  await api(r, {}, owner, 0n, true);
+  expect(calls).toEqual(['approve', 'flashLoanSimple', 'withdraw']);
+  calls.length = 0;
+  allowance = ethers.parseEther('0.51');
+  await api(r, {}, owner, 0n, false);
+  expect(calls).toEqual(['flashLoanSimple']);
 });
 it('reports partial completion after a wallet rejection', async () => {
   const { app, s } = wallet(false);

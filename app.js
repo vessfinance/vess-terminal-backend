@@ -876,19 +876,22 @@ async function renderLev() {
     )
     .join('');
 
-  // preview: the same planner the transaction uses, with estimated swap prices
+  // Estimate one collateral swap with an Aave adapter or use the loop planner.
   const dep = mode === 'open' ? +$('levDep').value || 0 : 0,
-    s0 = { col: cur.col + dep, debt: cur.debt };
+    s0 = { col: cur.col + dep, debt: cur.debt },
+    target = mode === 'close' ? 0 : targetDebt(s0.col, s0.debt, data.ethUsd, lev.L),
+    reducing = target < cur.debt,
+    direct = reducing && repayAdapter(r),
+    payout = reducing ? esc(r.collateral.symbol) : 'ETH';
   let plan = null,
     err = '';
   try {
-    if (mode === 'close')
+    if (direct) {
+      const withdraw = (cur.debt - target) / estSwap('sell', 1);
+      plan = { col: cur.col - withdraw, debt: target, legs: [{ withdraw }] };
+    } else if (mode === 'close')
       plan = has ? await planLegs({ ...s0, P: data.ethUsd, ltv: r.ltv, target: 0, close: true }, estSwap) : null;
-    else if (s0.col > 0)
-      plan = await planLegs(
-        { ...s0, P: data.ethUsd, ltv: r.ltv, target: targetDebt(s0.col, s0.debt, data.ethUsd, lev.L) },
-        estSwap,
-      );
+    else if (s0.col > 0) plan = await planLegs({ ...s0, P: data.ethUsd, ltv: r.ltv, target }, estSwap);
   } catch (x) {
     err = x.message;
   }
@@ -946,18 +949,20 @@ async function renderLev() {
     : 'How much ETH to put in.';
   const n = plan?.legs.length || 0,
     up = plan?.legs[0]?.borrow != null;
-  $('levRoute').innerHTML = !n
-    ? ''
-    : up
-      ? `<b>Borrow ${esc(r.asset.symbol)}</b><i>→</i><b>Swap</b><i>→</i><b>Supply ETH</b><span class="x">×${n}</span>`
-      : `<b>Withdraw ETH</b><i>→</i><b>Swap</b><i>→</i><b>Repay ${esc(r.asset.symbol)}</b><span class="x">×${n}</span>`;
+  $('levRoute').innerHTML = direct
+    ? `<b>Swap ${payout}</b><i>→</i><b>Repay ${esc(r.asset.symbol)}</b>`
+    : !n
+      ? ''
+      : up
+        ? `<b>Borrow ${esc(r.asset.symbol)}</b><i>→</i><b>Swap</b><i>→</i><b>Supply ETH</b><span class="x">×${n}</span>`
+        : `<b>Withdraw ETH</b><i>→</i><b>Swap</b><i>→</i><b>Repay ${esc(r.asset.symbol)}</b><span class="x">×${n}</span>`;
   const moved = plan ? Math.abs(nx.debt - cur.debt) : 0,
     ethMoved = plan ? plan.legs.reduce((a, l) => a + (l.supply || l.withdraw || 0), 0) : 0;
   $('levSum').innerHTML =
     mode === 'close'
       ? `
       <div><dt>Repay</dt><dd class="num">${money(cur.debt)}</dd></div><div><dt>Sell for it</dt><dd class="num">≈ ${eth(ethMoved)} ETH</dd></div>
-      <div><dt>ETH back to you</dt><dd class="num">≈ ${eth(plan ? plan.col : 0)}</dd></div><div><dt>Swaps</dt><dd class="num">${n}</dd></div>`
+      <div><dt>${payout} back to you</dt><dd class="num">≈ ${eth(plan ? plan.col : 0)}</dd></div><div><dt>Swaps</dt><dd class="num">${n}</dd></div>`
       : `<div><dt>${up || mode === 'open' ? 'You borrow' : 'You repay'}</dt><dd class="num">${money(moved)}</dd></div>
        <div><dt>${up || mode === 'open' ? 'ETH bought' : 'ETH sold'}</dt><dd class="num">${eth(ethMoved)}</dd></div>
        <div><dt>Liquidated if ETH hits</dt><dd class="num lv-${levelOf(ns.used)}">${ns.liqPrice ? money(ns.liqPrice) : '—'}</dd></div>
@@ -971,7 +976,7 @@ async function renderLev() {
     : err
       ? err
       : mode === 'close'
-        ? `Close and get ≈ ${eth(plan?.col || 0)} ETH back`
+        ? `Close and get ≈ ${eth(plan?.col || 0)} ${reducing ? r.collateral.symbol : 'ETH'} back`
         : mode === 'open'
           ? dep > 0
             ? `Open ${lx(lev.L)} long on ${r.protocol}`
@@ -983,8 +988,9 @@ async function renderLev() {
               : lev.L <= 1
                 ? 'Repay all debt'
                 : `Reduce to ${lx(lev.L)}`;
-  $('levFine').textContent =
-    `${n ? n + ' swap' + (n > 1 ? 's' : '') + ' via KyberSwap, max 0.5% slippage each. ' : ''}One confirmation in wallets that batch (MetaMask smart account, Coinbase, Rabby); others confirm each step.`;
+  $('levFine').textContent = reducing
+    ? `${direct ? 'Aave uses one swap when a direct quote is available. ' : ''}Up to 3 transactions. Without a direct route or wallet batching, you’ll review a one-use contract and its permissions before signing.`
+    : `${n ? n + ' swap' + (n > 1 ? 's' : '') + ' via KyberSwap, max 0.5% slippage each. ' : ''}Wallets with batching can confirm once. Others confirm each step.`;
 
   // markets table
   $('levCount').textContent = ms.length ? `· ${ms.length}` : '';
@@ -1038,10 +1044,11 @@ $('levGo').onclick = () => {
   if (r) runLev(r, levPos(r) ? lev.tab : 'open');
 };
 
-// mode: 'open' (deposit + lever up) | 'adjust' (to lev.L, either way) | 'close' (unwind fully, ETH back to the wallet)
+// mode: 'open' (deposit + lever up) | 'adjust' (to lev.L, either way) | 'close' (withdraw remaining collateral)
 async function runLev(r, mode) {
   if (!account) return connect();
   const e = levPos(r),
+    L = lev.L,
     P = data.ethUsd;
   busy = true;
   render();
@@ -1064,6 +1071,19 @@ async function runLev(r, mode) {
     const dep = mode === 'open' ? ethers.parseUnits($('levDep').value || '0', cd) : 0n,
       cur = posState(r, e);
     const s0 = { col: cur.col + +ethers.formatUnits(dep, cd), debt: cur.debt };
+    const target = mode === 'close' ? 0 : targetDebt(s0.col, s0.debt, P, L);
+    const reducing = target < cur.debt;
+    let helper;
+    if (reducing) {
+      validateMarket(r);
+      await openBatch(r.chainId, s);
+      if (repayAdapter(r) && await repayAave(r, s, me, units(target, dd), mode === 'close')) {
+        busy = false;
+        log(mode === 'close' ? 'Debt repaid and collateral withdrawn.' : 'Repayment confirmed.', 'ok');
+        return;
+      }
+      if (!batch.atomic) helper = await prepareRepayment(r, s, me, target === 0, mode === 'close');
+    }
     log(`Pricing swaps for ${r.protocol} on ${r.chain}…`);
     const quotes = [];
     const swap = async (dir, x) => {
@@ -1074,7 +1094,7 @@ async function runLev(r, mode) {
           buy ? r.asset.address : r.collateral.address,
           buy ? r.collateral.address : r.asset.address,
           units(x, buy ? dd : cd),
-          me,
+          helper?.address || me,
         );
       quotes.push(q);
       return +ethers.formatUnits(q.min, buy ? cd : dd);
@@ -1084,13 +1104,19 @@ async function runLev(r, mode) {
         ...s0,
         P,
         ltv: r.ltv,
-        target: mode === 'close' ? 0 : targetDebt(s0.col, s0.debt, P, lev.L),
+        target,
         close: mode === 'close',
       },
       swap,
     );
     const router = quotes[0]?.router;
     if (quotes.some((q) => !same(q.router, router))) throw new Error('Swap router changed between quotes. Try again.');
+    if (helper) {
+      await runRepayment(r, s, e, helper, quotes, mode === 'close');
+      busy = false;
+      log('Repayment confirmed.', 'ok');
+      return;
+    }
     const pool = r.tx.kind === 'aave' ? new ethers.Contract(r.tx.pool, POOL, s) : null,
       m = pool ? null : new ethers.Contract(r.tx.morpho, MORPHO, s),
       mp = r.tx.marketParams;
@@ -1102,11 +1128,11 @@ async function runLev(r, mode) {
         ? send(label, pool, 'supply', [r.collateral.address, amt, me, 0])
         : send(label, m, 'supplyCollateral', [mp, amt, me, '0x']);
     const swapTx = (q, label) => sendTx(label, s, { to: q.router, data: q.data, value: 0n });
-    const what = mode === 'open' ? `Open ${lx(lev.L)}` : mode === 'close' ? 'Close' : `Leverage to ${lx(lev.L)}`;
+    const what = mode === 'open' ? `Open ${lx(L)}` : mode === 'close' ? 'Close' : `Leverage to ${lx(L)}`;
     log(`${what}: ${plan.legs.length} swap${plan.legs.length === 1 ? '' : 's'} priced.`);
 
     validateMarket(r);
-    await openBatch(r.chainId, s);
+    if (!reducing) await openBatch(r.chainId, s);
     if (dep > 0n || up) await ensureCollateral(s, r, dep, spender, dep + (up ? sum((q) => q.min) : 0n));
     if (dep > 0n) await supply(dep, `Supply ${ethers.formatUnits(dep, cd)} ETH`);
     if (up) {
@@ -1166,7 +1192,7 @@ async function runLev(r, mode) {
       await (pool
         ? send('Withdraw the rest', pool, 'withdraw', [r.collateral.address, MAX, me])
         : send('Withdraw the rest', m, 'withdrawCollateral', [mp, left, me, me]));
-      await unwrap(s, r, left);
+      if (!reducing) await unwrap(s, r, left);
     }
     await flushBatch(what);
     busy = false;
@@ -1175,10 +1201,10 @@ async function runLev(r, mode) {
     batch = null;
     busy = false;
     log(userError(x), 'bad');
+  } finally {
+    render();
+    await loadPositions();
   }
-  busy = false;
-  render();
-  await loadPositions();
 }
 
 // views

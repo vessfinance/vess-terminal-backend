@@ -4,7 +4,15 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ethers } from 'ethers';
+import { testRepay } from './repay-fork.mjs';
 
+const local = process.argv.includes('--local');
+const network = { '--arbitrum': 42161, '--base': 8453, '--optimism': 10, '--ethereum': 1 }[process.argv[2]];
+const rpc = {
+  42161: 'https://arb1.arbitrum.io/rpc',
+  8453: 'https://mainnet.base.org',
+  10: 'https://mainnet.optimism.io',
+}[network];
 const probe = createServer();
 await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
 const port = probe.address().port;
@@ -19,8 +27,7 @@ const fork = spawn(
     String(port),
     '--chain-id',
     '31337',
-    '--fork-url',
-    process.env.FORK_RPC_URL || 'https://ethereum-rpc.publicnode.com',
+    ...(local ? [] : ['--fork-url', process.env.FORK_RPC_URL || rpc || 'https://ethereum-rpc.publicnode.com']),
   ],
   { stdio: 'ignore' },
 );
@@ -43,6 +50,16 @@ try {
   const signer = ethers.Wallet.createRandom().connect(provider),
     owner = signer.address;
   await provider.send('anvil_setBalance', [owner, ethers.toQuantity(ethers.parseEther('5'))]);
+  await provider.send('anvil_setBlockTimestampInterval', [1]);
+  if (local) await (await import('./repay-anvil.mjs')).testHelper(signer);
+  else if (network) await testRepay(signer, network);
+  else await testBorrow(signer, owner);
+} finally {
+  provider.destroy();
+  fork.kill();
+}
+
+async function testBorrow(signer, owner) {
   const pool = new ethers.Contract(
     '0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2',
     [
@@ -73,7 +90,6 @@ try {
     }
   };
   const gas = { gasLimit: 1500000n };
-  await provider.send('anvil_setBlockTimestampInterval', [1]);
   const amount = ethers.parseEther('0.1'),
     loan = 10000n;
   // Aave rounds variable debt up. Obtain a small interest buffer from another
@@ -97,7 +113,4 @@ try {
   await mine(pool.withdraw(weth.target, ethers.MaxUint256, owner, gas));
   assert.ok((await weth.balanceOf(owner)) >= amount - 1n);
   console.log('Aave fork passed. Borrowed and repaid USDC, then withdrew WETH.');
-} finally {
-  provider.destroy();
-  fork.kill();
 }
