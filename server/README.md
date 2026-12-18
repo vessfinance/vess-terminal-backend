@@ -23,6 +23,7 @@ From the repository root, `docker compose up --build` mounts a persistent cache 
 |---|---|---|
 | `GET /api/portfolio/tokens` | Public LI.FI token metadata for portfolio scans. Includes native currencies and verified tokens, with a smaller selection on large networks. | 5 min |
 | `GET /api/rates` | Borrow (`rates`), lend, PT-loop (`pt`) and fixed-rate (`fixed`) markets from Aave, Morpho, Spark, Fluid, Pendle, Tenor | 60 s |
+| `GET /api/yield/lockstep` | Lockstep USDC vaults and options/perpetual market previews. Read-only. | 60 s per feed |
 | `GET /api/perps` | Every perp market on Hyperliquid (incl. HIP-3), GMX, gTrade, Lighter, Aster, dYdX | 15 s |
 | `GET/POST /api/tenor?path=/v1/...` | Allow-listed relay to Tenor (quotes, prepares, positions). GET 90/min, prepares 10/min, quotes 60/min per IP | catalog 20 s |
 | `GET /api/options` | Derive assets and expiries. `?u=ETH` returns the ETH ladder. Expiries appear progressively during startup. | 90 s |
@@ -33,6 +34,12 @@ From the repository root, `docker compose up --build` mounts a persistent cache 
 
 Response types are in [`src/types.ts`](src/types.ts); import them in the frontend instead of redefining.
 Errors are always `{ "error": { "code", "message" } }`.
+
+## Lockstep Yield
+
+The server reads the public JSON feeds used by [Vaults](https://www.lockstep.fund/vaults) and [Explore](https://www.lockstep.fund/explore). The URLs and schemas in `src/services/lockstep.ts` depend on Lockstep's web app and may change. No user credentials or signed payloads are sent. New vault slugs and networks need an explicit mapping. Vess signs vault actions in the browser against pinned destinations. The separate Derive relay supports instrument metadata, portfolio margin discovery, RFQ creation, quote preview, cancellation and owner-signed execution. Signed calls are never retried. Vess has no automatic close service.
+
+Each of `vaults` and `markets` includes `rows`, `updatedAt` (Unix milliseconds) and `stale`. Rates and fees are fractions. Market expiry is in Unix milliseconds. The service omits expired markets and filters out duplicate chain-specific loan entries. An unavailable feed is null. If both feeds are unavailable the route returns 503. Snapshots older than ten minutes are withheld.
 
 ## Capacity and provider limits
 

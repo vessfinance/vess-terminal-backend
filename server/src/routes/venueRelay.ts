@@ -22,6 +22,13 @@ const withdrawal = z.strictObject({
   signature: z.string().regex(/^0x[a-fA-F0-9]{130}$/),
 });
 const DERIVE_METHODS = new Set([
+  'public/get_instrument',
+  'public/get_risk_universes',
+  'public/execute_quote_debug',
+  'private/send_rfq',
+  'private/rfq_get_best_quote',
+  'private/execute_quote',
+  'private/cancel_rfq',
   'public/get_ticker',
   'public/get_tickers',
   'public/get_all_instruments',
@@ -58,6 +65,25 @@ export const deriveRelay = new Hono().post(
   },
   async (c) => {
     const m = `${c.req.param('scope')}/${c.req.param('method')}`;
+    if (m === 'private/execute_quote' || m === 'private/send_rfq') {
+      const body = await c.req.json().catch(() => null);
+      const owner = c.req.header('x-derivewallet');
+      if (
+        !address.safeParse(owner).success ||
+        !c.req.header('x-derivesignature') ||
+        !c.req.header('x-derivetimestamp') ||
+        !Array.isArray(body?.legs) ||
+        body.legs.length !== 3 ||
+        (m === 'private/execute_quote' &&
+          (typeof body.signer !== 'string' ||
+            body.signer.toLowerCase() !== owner?.toLowerCase() ||
+            body.direction !== 'buy' ||
+            body.enable_taker_protection !== true ||
+            !/^0x[0-9a-fA-F]{130}$/.test(body.signature)))
+      ) {
+        return c.json({ error: { code: 'NOT_ALLOWED', message: 'Expected an owner-authorized three-leg RFQ.' } }, 400);
+      }
+    }
     if (m === 'private/withdraw') {
       const { data } = withdrawal.safeParse(await c.req.json().catch(() => null));
       const owner = c.req.header('x-derivewallet')?.toLowerCase();

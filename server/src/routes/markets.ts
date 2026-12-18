@@ -3,9 +3,17 @@ import { config } from '../config.js';
 import { Hono } from 'hono';
 import { perpsCache } from '../services/perps/index.js';
 import { ratesCache } from '../services/rates/index.js';
+import { lockstepYield } from '../services/lockstep.js';
 import { portfolioTokens } from '../services/portfolio.js';
 
 export const markets = new Hono()
+  .get('/yield/lockstep', async (c) => {
+    const data = await lockstepYield();
+    c.header('cache-control', 'no-store');
+    if (!data.vaults && !data.markets)
+      return c.json({ error: { code: 'LOCKSTEP_UNAVAILABLE', message: 'Lockstep data temporarily unavailable' } }, 503);
+    return c.json(data);
+  })
   .get('/portfolio/tokens', async (c) => {
     const { value, stale } = await portfolioTokens.get();
     c.header('cache-control', stale ? 'no-store' : 'public, max-age=120');
