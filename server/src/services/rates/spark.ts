@@ -27,7 +27,8 @@ async function reserveData(asset: string) {
     { body: { jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: POOL, data }, 'latest'] } });
   if (error || !result || result === '0x') throw new UpstreamError('spark rpc: ' + (error?.message ?? 'empty result'));
   const w = (i: number) => BigInt('0x' + result.slice(2 + i * 64, 2 + (i + 1) * 64));
-  return decodeReserve(w(0), w(4), w(2));
+  const token = (i: number) => '0x' + w(i).toString(16).padStart(40, '0');
+  return { ...decodeReserve(w(0), w(4), w(2)), receipt: token(8), debt: token(10) };
 }
 
 export async function spark(): Promise<(BorrowRow | LendRow)[]> {
@@ -35,8 +36,8 @@ export async function spark(): Promise<(BorrowRow | LendRow)[]> {
   const base = { protocol: 'Spark', chainId: 1, chain: 'Ethereum', market: 'SparkLend', tx: { kind: 'aave' as const, pool: POOL } };
   for (const a of ASSETS) {
     const d = await reserveData(a.address);
-    if (d.usable) out.push({ side: 'lend', ...base, apy: d.supplyApy, tvlUsd: null, roomUsd: null, liquidityUsd: null, asset: a });
-    if (d.usable && d.borrowable) out.push({ ...base, apy: d.apy, ltv: col.ltv, lt: col.lt, colApy: col.supplyApy, liquidityUsd: null, asset: a, collateral: WETH });
+    if (d.usable) out.push({ side: 'lend', ...base, rewardAddress: d.receipt, apy: d.supplyApy, tvlUsd: null, roomUsd: null, liquidityUsd: null, asset: a });
+    if (d.usable && d.borrowable) out.push({ ...base, rewardAddress: d.debt, apy: d.apy, ltv: col.ltv, lt: col.lt, colApy: col.supplyApy, liquidityUsd: null, asset: a, collateral: WETH });
   }
   return out;
 }

@@ -141,6 +141,7 @@
       <div class="pf" id="hPortfolio" hidden></div>
       <p class="hnote" id="hNote" hidden></p>
     </section>
+    <section class="panel" id="hRewards" aria-label="Merkl rewards" hidden></section>
     <section class="panel" id="hIdeas" aria-labelledby="hIdeasTitle" hidden>
       <div class="panel-h"><h2 id="hIdeasTitle">Compare your rates</h2></div>
       <div id="hMatches"></div>
@@ -453,12 +454,12 @@
     </aside>
 
     <section class="panel" id="markets">
-      <div class="panel-h"><h2>All markets <span class="muted" id="ratesCount"></span></h2><span class="muted hide-sm">Cheapest first. Markets that can't lend your amount are hidden.</span></div>
+      <div class="panel-h"><h2>All markets <span class="muted" id="ratesCount"></span></h2><span class="muted hide-sm">Lowest base APY first. Merkl estimates depend on eligibility.</span></div>
       <div class="table-wrap">
         <table>
           <thead><tr>
             <th>Protocol</th><th class="hide-sm">Network</th>
-            <th class="r" title="Variable yearly interest rate. Moves with demand.">Borrow rate</th>
+            <th class="r" title="Variable yearly interest rate. Moves with demand.">Base APY</th>
             <th class="r hide-sm hide-md" title="What your loan costs over a year at today's rate.">Cost / year</th>
             <th class="r hide-sm" title="Most you can borrow per $1 of ETH.">Max LTV</th>
             <th class="r hide-sm hide-md" title="How much the market can still lend.">Available</th>
@@ -546,12 +547,12 @@
       </div>
     </aside>
     <section class="panel">
-      <div class="panel-h"><h2>All lending markets <span class="muted" id="lendCount"></span></h2><span class="muted hide-sm">Highest rate first. Markets that can't take your amount are hidden.</span></div>
+      <div class="panel-h"><h2>All lending markets <span class="muted" id="lendCount"></span></h2><span class="muted hide-sm">Highest base APY first. Merkl estimates depend on eligibility.</span></div>
       <div class="table-wrap">
         <table>
           <thead><tr>
             <th>Protocol</th><th class="hide-sm">Network</th>
-            <th class="r" title="Variable yearly yield, after fees. Moves with demand.">APY</th>
+            <th class="r" title="Variable yearly yield, after fees. Moves with demand.">Base APY</th>
             <th class="r hide-sm hide-md" title="What your deposit earns over a year at today's rate.">Earn / year</th>
             <th class="r hide-sm" title="Total deposited in this market.">Deposits</th>
             <th class="r hide-sm hide-md" title="How much could be withdrawn right now (the rest is lent out).">Withdrawable</th><th></th>

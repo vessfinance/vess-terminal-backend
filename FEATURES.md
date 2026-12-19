@@ -10,6 +10,12 @@ One page, no backend custody: your wallet signs transactions and can authorize s
 - Home aggregates supported networks. My loans, deposits and PT controls show the wallet’s selected network. Use Refresh for an updated portfolio.
 - APR uses simple annualization. APY includes compounding. Perps funding uses a simple annual estimate at the current hourly rate.
 
+## Merkl rewards
+- Merkl badges in **Lend**, **Borrow** and **Leverage** show the incentive APR and the reward tokens that contribute to it. Open a badge for campaign details and the end date. Vess matches live opportunities by network, protocol, action and receipt token, debt token, vault or full market ID. It skips ambiguous matches and known allowlist-only offers. Actual eligibility and rewards depend on the campaign.
+- Estimates add the reward APR to lending APY or subtract it from borrowing APY, assuming the whole position qualifies at current rates. Target-rate bonuses use annualized daily incentives divided by eligible TVL. Rankings, interest projections and leverage calculations use the base rates.
+- Home sends the connected public address to Merkl to show wallet-wide rewards, including activity outside Vess. Filter by distribution network. Earned includes claimed, claimable and pending amounts, valued at current token prices. Rewards are tracked separately from net worth.
+- **Claim on Merkl** opens the [wallet dashboard](https://app.merkl.xyz/users/). Connect the same address there. Use **Refresh** on Home after Merkl indexes a claim. Vess never requests a signature for this integration.
+
 ## Cross-chain funding
 - Choose the source EVM network, token and amount in the market ticket. Vess requests a LI.FI route and shows the recipient, expected and minimum output, estimated fees and timing before the wallet confirms.
 - Hyperliquid routes target the perps account. Derive routes send USDC to the registered Ethereum address for the selected options manager. Supported lending routes deliver the selected market’s receipt tokens.

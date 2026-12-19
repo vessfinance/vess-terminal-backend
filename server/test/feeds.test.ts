@@ -31,6 +31,7 @@ function fixture(reply: (url: string, body: string) => unknown) {
 }
 it('normalizes credit protocol rates, collateral and redemption units', async () => {
   const reserve = {
+    aToken: { address },
     underlyingToken: loan,
     supplyInfo: {
       apy: { value: '0.02' },
@@ -54,7 +55,7 @@ it('normalizes credit protocol rates, collateral and redemption units', async ()
                 name: 'Vault',
                 chain,
                 asset: loan,
-                state: { netApy: 0.02, totalAssetsUsd: 100 },
+                state: { netApyExcludingRewards: 0.02, netApy: 0.07, totalAssetsUsd: 100 },
                 liquidity: { usd: 50 },
               },
             ],
@@ -78,9 +79,9 @@ it('normalizes credit protocol rates, collateral and redemption units', async ()
       };
     return { data: [{ market_id: id, loan_token: loan, collaterals: [] }] };
   });
-  expect((await aave())[0]).toMatchObject({ side: 'lend', apy: 0.02, roomUsd: 100 });
-  expect((await morpho())[0]).toMatchObject({ ltv: 0.8, apy: 0.03, tx: { kind: 'morpho' } });
-  expect((await morphoVaults())[0]).toMatchObject({ side: 'lend', liquidityUsd: 50 });
+  expect((await aave())[0]).toMatchObject({ side: 'lend', rewardAddress: address, apy: 0.02, roomUsd: 100 });
+  expect((await morpho())[0]).toMatchObject({ rewardAddress: id, ltv: 0.8, apy: 0.03, tx: { kind: 'morpho' } });
+  expect((await morphoVaults())[0]).toMatchObject({ side: 'lend', apy: 0.02, liquidityUsd: 50 });
   expect((await ptLoops())[0]).toMatchObject({ expired: true, fixedApy: 0.04, oraclePx: 1 });
   expect((await fluid())[0]).toMatchObject({ apy: 0.021, tvlUsd: 100 });
   expect((await fixedRates())[0]).toMatchObject({ lendLiq: 20, lendRate: 0.05 });

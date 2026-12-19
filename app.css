@@ -287,7 +287,29 @@
   .home { display:grid; grid-template-columns:minmax(0,1fr) 330px; gap:18px; align-items:start; padding:18px 0; }
   .hbar, .pf-summary, .pf-positions, .home.no-exchanges #hBreakdown { grid-column:1/-1; }
   #hState { margin-left:auto; font-size:13px; }
-  #hIdeas, #activity { grid-column:1/-1; }
+  #hIdeas, #activity, #hRewards { grid-column:1/-1; }
+  .merkl-rate { font:500 12px/1.5 var(--display); margin-top:6px; }
+  .merkl-rate summary { cursor:pointer; color:var(--accent); }
+  .merkl-rate summary b { display:inline-block; background:rgba(135,203,170,.1); border-radius:6px; padding:2px 6px; }
+  .merkl-rate summary b span { white-space:normal; overflow-wrap:anywhere; }
+  td .merkl-rate summary b span { display:block; max-width:7rem; }
+  .merkl-rate summary > span { display:block; color:var(--fg2); margin-top:3px; }
+  @container (max-width:940px) {
+    :is(#rows, #lendRows) .proto { white-space:normal; overflow-wrap:anywhere; }
+  }
+  @container (max-width:440px) {
+    :is(#rows, #lendRows) .btn-sm + .link { display:block; margin:5px auto 0; }
+  }
+  .merkl-rate p { white-space:normal; overflow-wrap:anywhere; color:var(--fg2); text-align:left; max-width:32em; margin:6px 0; }
+  #hRewards .panel-h { flex-wrap:wrap; }
+  #hRewards a { color:var(--accent); text-decoration:none; }
+  #hRewards .table-wrap { max-height:280px; }
+  #hRewards tbody tr:first-child { color:var(--accent); }
+  .merkl-note { margin:0; padding:14px 20px; font-size:13px; }
+  @container (max-width:520px) {
+    #hRewards :is(th,td) { font-size:12px; padding:10px 6px; }
+    #hRewards .panel-h, .merkl-note { padding:12px 14px; }
+  }
   #hIdeas .fine { margin:0; padding:0 20px 16px; color:var(--mute); text-align:left; }
   .comparison { display:flex; align-items:center; gap:14px; padding:16px 20px; flex-wrap:wrap; }
   .comparison + .comparison { border-top:1px solid var(--line); }

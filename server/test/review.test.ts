@@ -28,6 +28,7 @@ it('requires both core datasets and serves only revalidatable public assets', as
   expect((await app.request('/.env')).status).toBe(404);
   const home = await app.request('/');
   expect(home.headers.get('content-security-policy')).toContain("script-src 'self'");
+  expect(home.headers.get('content-security-policy')).toContain('https://api.merkl.xyz');
   expect(home.headers.get('server-timing')).toContain('dur=');
   const html = await home.text();
   expect(html).not.toMatch(/onclick=|<script>|src="https:|charts.js/);

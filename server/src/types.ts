@@ -12,8 +12,13 @@ export type TxTarget =
   | { kind: 'fluid'; vault: string }                                    // Fluid T1 vault
   | { kind: 'vault'; vault: string };                                   // ERC-4626 (Morpho vaults, Fluid lending)
 
+interface Incentives {
+  rewardAddress?: string; // receipt/debt token, or the full Morpho market ID
+  merkl?: { apr: number; tokens: string[]; description: string; endsAt: number };
+}
+
 /** Borrow a stablecoin against ETH. apy/colApy/ltv/lt are fractions (0.05 = 5%). */
-export interface BorrowRow {
+export interface BorrowRow extends Incentives {
   side?: undefined;
   protocol: string; chainId: number; chain: string; market: string;
   apy: number;            // borrow APY
@@ -25,7 +30,7 @@ export interface BorrowRow {
 }
 
 /** Deposit a stablecoin to earn. */
-export interface LendRow {
+export interface LendRow extends Incentives {
   side: 'lend';
   protocol: string; chainId: number; chain: string; market: string;
   apy: number;
@@ -66,7 +71,7 @@ export interface FixedRow {
 export type RateRow = BorrowRow | LendRow | PtRow | FixedRow;
 
 export interface RatesPayload {
-  pending?: ('pt' | 'fixed')[];
+  pending?: ('pt' | 'fixed' | 'merkl')[];
   updatedAt: string | null;
   ethUsd: number | null;
   errors: Record<string, string>; // source → last error (its previous data is still served)

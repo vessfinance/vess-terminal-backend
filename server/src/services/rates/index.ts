@@ -6,6 +6,7 @@ import { swr, timed } from '../../lib/cache.js';
 import { fetchJson } from '../../lib/http.js';
 import { errMsg, log } from '../../lib/log.js';
 import type { BorrowRow, LendRow, RatesPayload } from '../../types.js';
+import { merklCache, withMerkl } from './merkl.js';
 import { aave } from './aave.js';
 import { fluid } from './fluid.js';
 import { morpho, morphoVaults } from './morpho.js';
@@ -82,16 +83,19 @@ export const ratesCache = {
   },
   refreshDue() {
     core.read();
+    merklCache.read();
     pt.read();
     fixed.read();
   },
   warm() {
     core.warm();
+    merklCache.read();
     pt.warm();
     fixed.warm();
   },
   async get() {
-    // Start all three even when the HTTP app is used without startup warm-up.
+    // Start optional feeds even when the HTTP app is used without startup warm-up.
+    merklCache.read();
     pt.read();
     fixed.read();
     const result = await core.get();
@@ -104,10 +108,16 @@ export const ratesCache = {
       pt: loops?.value ?? base.pt ?? [],
       fixed: terms?.value ?? base.fixed ?? [],
     };
-    const pending: ('pt' | 'fixed')[] = [];
+    const incentives = merklCache.read();
+    if (incentives && !incentives.expired) {
+      value.rates = withMerkl(value.rates, incentives.value);
+      value.lend = withMerkl(value.lend, incentives.value);
+    }
+    const pending: NonNullable<RatesPayload['pending']> = [];
     for (const [key, name, ready, status] of [
       ['pt', 'Pendle PT', loops, pt.status()],
       ['fixed', 'Tenor fixed', terms, fixed.status()],
+      ['merkl', 'Merkl', incentives, merklCache.status()],
     ] as const) {
       if (status.lastError) value.errors[name] = status.lastError;
       else if (ready?.expired) value.errors[name] = 'Previous snapshot only';

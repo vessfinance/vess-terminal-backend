@@ -85,6 +85,7 @@ export function createApp() {
           ...(config.NODE_ENV === 'development' ? ['http://127.0.0.1:8545'] : []),
           'https://aggregator-api.kyberswap.com',
           'https://api-v2.pendle.finance',
+          'https://api.merkl.xyz',
           'https://api.avax.network',
           'https://api.hyperliquid.xyz',
           'https://api.routescan.io',

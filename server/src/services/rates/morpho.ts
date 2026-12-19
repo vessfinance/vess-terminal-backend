@@ -26,19 +26,19 @@ export async function morpho(): Promise<BorrowRow[]> {
     .map(m => {
       const lltv = Number(m.lltv) / 1e18;
       return { protocol: 'Morpho', chainId: m.morphoBlue.chain.id, chain: m.morphoBlue.chain.network, market: m.marketId.slice(0, 10),
-        apy: m.state.borrowApy, ltv: lltv, lt: lltv, colApy: 0, liquidityUsd: m.state.liquidityAssetsUsd,
+        rewardAddress: m.marketId, apy: m.state.borrowApy, ltv: lltv, lt: lltv, colApy: 0, liquidityUsd: m.state.liquidityAssetsUsd,
         asset: tok(m.loanAsset), collateral: tok(m.collateralAsset!), tx: { kind: 'morpho', morpho: m.morphoBlue.address, marketParams: marketParams(m) } };
     });
 }
 
-// Lending goes through curated vaults (ERC-4626). netApy is after the curator's fee.
-interface Vault { address: string; name: string; chain: { id: number; network: string }; asset: Token; state: { netApy: number; totalAssetsUsd: number }; liquidity: { usd: number } }
+// Use after-fee base yield so Merkl rewards are counted only once.
+interface Vault { address: string; name: string; chain: { id: number; network: string }; asset: Token; state: { netApyExcludingRewards: number; totalAssetsUsd: number }; liquidity: { usd: number } }
 
 export async function morphoVaults(): Promise<LendRow[]> {
   const { vaults } = await gql<{ vaults: { items: Vault[] } }>(MORPHO_API, `{ vaults(first:500, where:{listed:true, totalAssetsUsd_gte:100000}){ items{
-    address name chain{id network} asset{symbol address decimals} state{ netApy totalAssetsUsd } liquidity{ usd } } } }`);
+    address name chain{id network} asset{symbol address decimals} state{ netApyExcludingRewards totalAssetsUsd } liquidity{ usd } } } }`);
   return vaults.items.filter(v => BORROW.test(v.asset.symbol)).map(v => ({
-    side: 'lend', protocol: 'Morpho', chainId: v.chain.id, chain: v.chain.network, market: v.name.trim(), apy: v.state.netApy,
+    side: 'lend', protocol: 'Morpho', chainId: v.chain.id, chain: v.chain.network, market: v.name.trim(), rewardAddress: v.address, apy: v.state.netApyExcludingRewards,
     tvlUsd: v.state.totalAssetsUsd, roomUsd: null, liquidityUsd: v.liquidity.usd, asset: tok(v.asset), tx: { kind: 'vault', vault: v.address },
   }));
 }

@@ -28,6 +28,7 @@ const sources = [
   'rysk',
   'options',
   'withdraw',
+  'merkl',
   'portfolio',
   'home',
   'bootstrap',

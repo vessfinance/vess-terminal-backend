@@ -297,7 +297,7 @@ function renderWalletIdentity(owner) {
   $('hRefresh').disabled = false;
   $('hBalanceState').hidden = false;
   $('hBalanceState').textContent = owner ? 'Checking token balances…' : 'Connect a wallet to view your tokens.';
-  for (const id of ['hPortfolio', 'hState', 'hNote', 'hBalances', 'hTokTotal', 'hExchanges', 'hExchangeTotal', 'hTabs', 'hRows']) {
+  for (const id of ['hPortfolio', 'hRewards', 'hState', 'hNote', 'hBalances', 'hTokTotal', 'hExchanges', 'hExchangeTotal', 'hTabs', 'hRows']) {
     $(id).replaceChildren();
   }
 }

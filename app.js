@@ -149,6 +149,7 @@ function render() {
       <div class="q-top"><span>Cheapest for ${esc(amt.toLocaleString())} ${esc(sym)}</span><span>best of ${list.length}</span></div>
       <div class="q-main"><div class="q-apy num fire">${pct(best.apy)}</div>
         <div class="q-who"><b>${p}</b><span>on ${esc(best.chain)} · per year, variable</span></div></div>
+      ${merklRate(best)}
       <dl class="facts">
         <div><dt>Interest per year</dt><dd class="num">${money(amt * best.apy)}</dd></div>
         <div><dt>Max you could borrow</dt><dd class="num">${c ? money(c * best.ltv) : '—'}</dd></div>
@@ -184,7 +185,7 @@ function render() {
           return `<tr class="${i ? '' : 'top'}">
       <td class="proto"><b>${esc(r.protocol)}${i ? '' : '<span class="best-tag" style="display:inline">BEST</span>'}</b><span><span class="show-sm">${esc(r.chain)} · </span><span class="hide-sm">${esc(r.market)} · </span>${esc(r.asset.symbol)}</span></td>
       <td class="hide-sm">${esc(r.chain)}</td>
-      <td class="r num"><b>${pct(r.apy)}</b></td>
+      <td class="r num"><b>${pct(r.apy)}</b>${merklRate(r)}</td>
       <td class="r num hide-sm hide-md">${amt > 0 ? money(amt * r.apy) : '—'}</td>
       <td class="r num hide-sm">${pct(r.ltv)}</td>
       <td class="r num hide-sm hide-md">${fmtUsd(r.liquidityUsd)}</td>
@@ -1003,7 +1004,7 @@ async function renderLev() {
         drop = 1 - (L - 1) / L / (m.lt || m.ltv);
       return `<tr class="${mkey(m) === lev.key ? 'sel' : ''}">
       <td class="proto"><b>${esc(m.protocol)}</b><span><span class="show-sm">${esc(m.chain)} · </span><span class="hide-sm">${esc(m.market)} · </span>${esc(m.asset.symbol)}</span></td>
-      <td class="hide-sm">${esc(m.chain)}</td><td class="r num hide-sm hide-md">${pct(m.colApy || 0)}</td><td class="r num">${pct(m.apy)}</td>
+      <td class="hide-sm">${esc(m.chain)}</td><td class="r num hide-sm hide-md">${pct(m.colApy || 0)}</td><td class="r num">${pct(m.apy)}${merklRate(m)}</td>
       <td class="r num hide-sm hide-md">${lx(maxLeverage(m.ltv))}</td><td class="r num ${net >= 0 ? 'pos' : 'neg'}"><b>${(net >= 0 ? '+' : '') + pct(net)}</b></td>
       <td class="r num hide-sm hide-md">${Math.round(drop * 100)}%</td>
       <td class="r"><button class="btn btn-sm" data-m="${i}">${mkey(m) === lev.key ? 'Selected' : 'Select'}</button></td></tr>`;

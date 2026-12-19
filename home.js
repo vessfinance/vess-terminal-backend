@@ -58,6 +58,8 @@ async function loadHome() {
   // The first rates response can trigger a rescan for loans and deposits.
   const tasks = [initialRates];
   if (!FORK) {
+    // Reward pricing is separate from net worth and must not hold up the balance scan.
+    merklRewards(owner).catch(() => null).then(rows => { run.rewards = rows; paint(); });
     const markets = loadAgg();
     tasks.push(Portfolio.earlyBalances(owner, t => {
       if (!run.index.some(v => v.chainId === t.chainId && same(v.address, t.address))) run.index.push(t);
@@ -197,6 +199,7 @@ function renderHomeLoading() {
   $('hTokTotal').innerHTML = $('hExchangeTotal').innerHTML = bar;
   $('hBalances').innerHTML = `<li class="pf-line" aria-hidden="true"><span class="pf-asset">${bar}${bar}</span><span class="pf-qty">${bar}</span><span class="pf-value">${bar}</span></li>`.repeat(3);
   $('hExchanges').innerHTML = `<li aria-hidden="true">${bar}${bar}</li>`.repeat(3);
+  if (!FORK) $('hRewards').innerHTML = '<div class="merkl-note">' + bar + '</div>';
   $('hTabs').replaceChildren();
   $('hRows').innerHTML = `<tr aria-hidden="true"><td colspan="7">${bar}</td></tr>`;
 }
@@ -214,7 +217,7 @@ function renderHome() {
   if (!home.loading && (!home.at || home.dirty)) loadHome();
   const all = home.loading ? [] : Portfolio.merge(home.index, home.chains);
   const sel = $('hChain'), cur = sel.value;
-  const nets = new Set([...home.ids.map(String), ...all.map(t => String(t.chainId)), ...home.fixed.map(p => String(p.chain_id))]);
+  const nets = new Set([...home.ids.map(String), ...(home.rewards || []).map(r => String(r.chainId)), ...all.map(t => String(t.chainId)), ...home.fixed.map(p => String(p.chain_id))]);
   const active = new Set(all.map(t => String(t.chainId)));
   for (const [id, c] of Object.entries(home.chains)) if (c.loans.length || c.deposits.length || c.pt.length) active.add(id);
   for (const p of home.fixed) active.add(String(p.chain_id));
@@ -227,6 +230,7 @@ function renderHome() {
   $('hExchangePanel').hidden = !!FORK || !!(want && want !== 'exchanges');
   $('hRows').closest('section').hidden = want === 'exchanges';
   panel.classList.toggle('no-exchanges', $('hExchangePanel').hidden);
+  $('hRewards').hidden = !!FORK || want === 'exchanges';
   $('hRefresh').disabled = home.loading;
   $('hPortfolio').ariaBusy = String(home.loading);
   if (home.loading) {
@@ -239,6 +243,7 @@ function renderHome() {
   const toks = all.filter(t => !want || String(t.chainId) === want);
   const venues = (!want || want === 'exchanges') ? home.exchanges.slice().sort((a, b) => (b.usd || 0) - (a.usd || 0)) : [];
   const balances = Portfolio.breakdown(toks, venues, items);
+  if (!$('hRewards').hidden) renderMerkl(account, home.rewards, want);
   renderBreakdown(balances, scope);
   renderComparisons(items);
   const sum = rows => rows.reduce((a, t) => a + (t.usd ?? 0), 0);

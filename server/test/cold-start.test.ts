@@ -19,7 +19,7 @@ const feeds = vi.hoisted(() => {
     gtrade: vi.fn(async (): Promise<object[]> => []),
   };
 });
-vi.mock('../src/services/rates/aave.js', () => ({ aave: async () => [feeds.market] }));
+vi.mock('../src/services/rates/aave.js', () => ({ aave: async () => [{ ...feeds.market, rewardAddress: feeds.address }] }));
 vi.mock('../src/services/rates/spark.js', () => ({ spark: async () => [] }));
 vi.mock('../src/services/rates/fluid.js', () => ({ fluid: async () => [] }));
 vi.mock('../src/services/rates/morpho.js', () => ({ morpho: async () => [], morphoVaults: async () => [] }));
@@ -42,13 +42,22 @@ vi.mock('../src/services/perps/books.js', () => ({ lighter: async () => [], aste
 const app = createApp();
 const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
 
-it('serves core rates during warm-up and picks up PT and fixed independently', async () => {
-  vi.stubGlobal('fetch', async () => Response.json({ coins: { 'coingecko:ethereum': { price: 2000 } } }));
+it('serves base rates before Merkl, PT and fixed feeds finish', async () => {
+  let finish!: (value: Response) => void;
+  const merkl = new Promise<Response>(resolve => { finish = resolve; });
+  vi.stubGlobal('fetch', async (url: string) => url.includes('api.merkl.xyz') ? merkl :
+    Response.json({ coins: { 'coingecko:ethereum': { price: 2000 } } }));
   try {
     ratesCache.warm();
     const first = await app.request('/api/rates');
     expect(first.headers.get('cache-control')).toBe('no-store');
-    expect(await first.json()).toMatchObject({ ethUsd: 2000, rates: [{ apy: 0.03 }], pending: ['pt', 'fixed'] });
+    expect(await first.json()).toMatchObject({ ethUsd: 2000, rates: [{ apy: 0.03 }], pending: ['pt', 'fixed', 'merkl'] });
+    finish(Response.json([{
+      chainId: 1, protocol: { id: 'aave' }, action: 'BORROW', type: 'AAVE_NET_BORROWING', status: 'LIVE',
+      identifier: 'abc', explorerAddress: feeds.address, apr: 0.5, liveCampaigns: 1, earliestCampaignEnd: '4000000000',
+      description: 'Eligible debt', dailyRewards: 1, tvl: 73000, aprRecord: { breakdowns: [{ distributionType: 'DUTCH_AUCTION', identifier: '1' }] },
+      rewardsRecord: { breakdowns: [{ onChainCampaignId: '1', token: { type: 'TOKEN', symbol: 'ARB' } }] },
+    }]));
     feeds.pt.resolve([{ ...feeds.market, side:'pt',pendleMarket:feeds.address,fixedApy:.04,oraclePx:1 }]);
     await nextTurn();
     expect(await (await app.request('/api/rates')).json()).toMatchObject({ pt: [{ side: 'pt' }], pending: ['fixed'] });
@@ -56,7 +65,7 @@ it('serves core rates during warm-up and picks up PT and fixed independently', a
     await nextTurn();
     const full = await app.request('/api/rates');
     expect(full.headers.get('cache-control')).toContain('s-maxage=60');
-    expect(await full.json()).toMatchObject({ fixed: [{ side: 'fixed' }] });
+    expect(await full.json()).toMatchObject({ rates: [{ apy: 0.03, merkl: { apr: 0.005, tokens: ['ARB'] } }], fixed: [{ side: 'fixed' }] });
   } finally { vi.unstubAllGlobals(); }
 }, 500);
 
@@ -94,7 +103,7 @@ it('shares a cold market refresh across 300 simultaneous readers', async () => {
   feeds.gtrade.mockResolvedValueOnce([{ v:'gtrade', px:1, s:'BTC', id:1 }]);
   feeds.derive.resolve([{v:'derive',u:'ETH',exp:4e9,k:2100}]);
   const calls = feeds.gtrade.mock.calls.length;
-  vi.stubGlobal('fetch', async () => Response.json({ coins: { 'coingecko:ethereum': { price: 2000 } } }));
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('api.merkl.xyz') ? [] : { coins: { 'coingecko:ethereum': { price: 2000 } } }));
   try {
     const { warmOptions } = await import('../src/services/options/index.js');
     warmOptions();
