@@ -21,7 +21,6 @@ const chainOf = id => sw.chains.find(c => c.id === +id);
 const isNative = t => t && (t.address === ethers.ZeroAddress || /^0xe{40}$/i.test(t.address));
 const fmtAmt = x => !isFinite(x) ? '0' : x === 0 ? '0' : x >= 1e6 ? x.toLocaleString(undefined, { maximumFractionDigits: 0 }) : x >= 1 ? x.toLocaleString(undefined, { maximumFractionDigits: 4 }) : x.toPrecision(4);
 // logo over a letter avatar: a missing or broken logo leaves the letter showing
-const trustedLogo=src=>/^https:\/\/(raw\.githubusercontent\.com|assets\.coingecko\.com|coin-images\.coingecko\.com|li\.fi)\//i.test(src);
 const img = (src, cls, label = '') => `<span class="av ${cls || ''}" data-l="${esc((label || '?')[0].toUpperCase())}">${trustedLogo(src) ? `<img referrerpolicy="no-referrer" src="${esc(src)}" alt="" loading="lazy" data-token-logo>` : ''}</span>`;
 const POPULAR = [1, 42161, 8453, 10, 137, 56, 43114, 324, 59144, 534352, 130, 146, 143, 999, 100, 5000, 81457, 34443];
 
@@ -61,9 +60,9 @@ async function swInit() {
 async function balanceOf(side) {
   return tokenBalance(sw[side].chainId, sw[side].token);
 }
-async function tokenBalance(chainId, token) {
+async function tokenBalance(chainId, token, refresh = false) {
   if (!account || !token) return null;
-  const k = `${account}:${chainId}:${token.address}`; if (k in sw.bal) return sw.bal[k];
+  const k = `${account}:${chainId}:${token.address}`; if (!refresh && k in sw.bal) return sw.bal[k];
   const owner=account,cache=sw.bal;
   const read=async p=>{
     const raw=isNative(token)?await p.getBalance(owner):await new ethers.Contract(token.address,ERC20,p).balanceOf(owner);

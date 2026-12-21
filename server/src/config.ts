@@ -34,8 +34,6 @@ const Env = z.object({
   TENOR_API_KEY: z.string().min(1).optional(),
   // Ethereum RPC for on-chain reads (SparkLend). Use a paid endpoint in production.
   ETH_RPC_URL: z.url().default('https://ethereum-rpc.publicnode.com'),
-  // Directory holding the legacy index.html + *.js frontend. Unset = API only.
-  STATIC_DIR: z.string().optional(),
   // Where cache snapshots live so restarts serve instantly. Set to '' to disable.
   CACHE_DIR: z.string().default('.cache'),
 });
@@ -55,14 +53,11 @@ function load(): Config {
     );
     process.exit(1);
   }
-  // local dev serves the legacy index.html from the repo root unless told otherwise
   const CACHE_DIR = process.env.CACHE_DIR === '' ? '' : r.data.CACHE_DIR;
-  const STATIC_DIR = r.data.STATIC_DIR ?? (r.data.NODE_ENV === 'development' ? '..' : undefined);
   if (r.data.NODE_ENV === 'production' && r.data.CORS_ORIGINS.includes('*'))
     throw new Error('Explicit CORS origins required in production');
   return {
     ...r.data,
-    STATIC_DIR,
     CACHE_DIR,
     corsOrigins: r.data.CORS_ORIGINS.split(',')
       .map((s) => s.trim())

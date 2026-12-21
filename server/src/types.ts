@@ -1,4 +1,4 @@
-// Response shapes of the public API. The frontend (index.html today, the Vite app next) consumes exactly these,
+// Response shapes of the public API. The frontend in vess-terminal-frontend consumes exactly these,
 // so import them from here instead of redefining: `import type { RatesPayload } from '<server>/src/types'`.
 
 export interface Token { symbol: string; address: string; decimals: number }

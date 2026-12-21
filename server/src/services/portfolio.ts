@@ -5,7 +5,7 @@ import { swr } from '../lib/cache.js';
 
 // Only public token metadata is shared. Wallet addresses never enter this cache.
 const networks = [1, 10, 56, 137, 143, 196, 999, 5000, 5042, 8453, 9745, 42161, 42220, 43114, 57073, 59144];
-type Token = { chainId: number; address: string; symbol: string; decimals: number; priceUSD?: string; verificationStatus?: string };
+type Token = { chainId: number; address: string; symbol: string; decimals: number; priceUSD?: string; verificationStatus?: string; logoURI?: string };
 const common = new Set(('ETH WETH stETH wstETH weETH ezETH rETH cbETH rsETH osETH frxETH sfrxETH WBTC BTCB cbBTC tBTC LBTC FBTC BTC ETHx ' +
   'USDC USDC.e USDbC USDT USDT0 USD₮0 USDT.e DAI USDS sUSDS sDAI USDe sUSDe USR USDF PYUSD USDP crvUSD GHO LUSD FRAX ' +
   'USD1 USD0 USDG USDH USDC0 FDUSD BUSD USDD TUSD USDTb USDS.e USDB USDCet0 USDTet0 USDC.b USDT0.e ' +
@@ -20,8 +20,9 @@ export function walletCatalog(tokens: Record<string, Token[]>) {
     // Direct RPC reads complement the index. Bound the cost on chains with thousands of tokens.
     const list = verified.length <= 500 ? verified : verified.filter(t =>
       /^0x0{40}$/.test(t.address) || common.has(t.symbol) || id === 999);
-    return [id, list.map(({ address, symbol, decimals, priceUSD }) => ({
-      address, symbol, decimals, price: Number(priceUSD) > 0 && Number.isFinite(Number(priceUSD)) ? Number(priceUSD) : null,
+    return [id, list.map(({ address, symbol, decimals, priceUSD, logoURI }) => ({
+      address, symbol, decimals, logoURI: typeof logoURI === 'string' && logoURI.length <= 512 ? logoURI : undefined,
+      price: Number(priceUSD) > 0 && Number.isFinite(Number(priceUSD)) ? Number(priceUSD) : null,
     }))];
   }));
 }

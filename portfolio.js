@@ -16,11 +16,19 @@ const Portfolio = (() => {
       symbol, address, chainId, decimals: symbol === 'USDC' && chainId !== 56 ? 6 : 18,
     }));
   }
-  function icon(t) {
+  const trustChains = { 1: 'ethereum', 10: 'optimism', 56: 'smartchain', 137: 'polygon', 8453: 'base',
+    42161: 'arbitrum', 42220: 'celo', 43114: 'avalanchec', 59144: 'linea' };
+  function icon(t, catalog) {
     if (t.symbol === 'ETH' && t.address === ethers.ZeroAddress) return '/coin-eth.png';
     const contract = core[t.chainId]?.[t.symbol];
     if (typeof contract === 'string' && t.address?.toLowerCase() === contract) return '/coin-' + t.symbol.toLowerCase() + '.png';
-    return null;
+    const address = t.address?.toLowerCase();
+    const token = catalog?.[t.chainId]?.find(x => x.address.toLowerCase() === address);
+    if (!token) return null;
+    if (trustedLogo(token.logoURI)) return token.logoURI;
+    const chain = trustChains[t.chainId];
+    if (!chain || address === ethers.ZeroAddress || !ethers.isAddress(address)) return null;
+    return 'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/' + chain + '/assets/' + ethers.getAddress(address) + '/logo.png';
   }
   async function earlyBalances(owner, add) {
     await Promise.all(Object.keys(core).map(async key => {
@@ -296,17 +304,18 @@ const Portfolio = (() => {
     const seen = new Set();
     for (const x of items) {
       const fixed = x.kind === 'fixed';
-      const source = fixed ? 'Fixed rates · ' + chainLabel(x.p.chain_id) : x.r.protocol + ' · ' + chainLabel(x.r.chainId);
+      const chainId = fixed ? x.p.chain_id : x.r.chainId;
+      const source = (fixed ? 'Fixed rates' : x.r.protocol) + ' · ' + chainLabel(chainId);
       if (!x.colKey || !seen.has(x.colKey)) {
         if (x.colKey) seen.add(x.colKey);
         if (fixed && !x.lend) {
-          for (const t of x.collateral) add('s', source, t.symbol, t.amt, t.usd, t.address);
-        } else if (fixed) add('s', source, x.t.symbol, x.now, x.supplied, x.t.address);
-        else if (x.kind === 'deposit') add('s', source, x.r.asset.symbol, x.supplied, x.supplied, x.r.asset.address);
-        else add('s', source, x.r.collateral.symbol, x.col, x.supplied, x.r.collateral.address);
+          for (const t of x.collateral) add('s', source, t.symbol, t.amt, t.usd, t.address, chainId);
+        } else if (fixed) add('s', source, x.t.symbol, x.now, x.supplied, x.t.address, chainId);
+        else if (x.kind === 'deposit') add('s', source, x.r.asset.symbol, x.supplied, x.supplied, x.r.asset.address, chainId);
+        else add('s', source, x.r.collateral.symbol, x.col, x.supplied, x.r.collateral.address, chainId);
       }
       const debt = fixed ? x.t : x.r.asset;
-      if (fixed ? !x.lend : x.debt) add('d', source, debt.symbol, -(fixed ? x.now : x.debt), -x.debt, debt.address);
+      if (fixed ? !x.lend : x.debt) add('d', source, debt.symbol, -(fixed ? x.now : x.debt), -x.debt, debt.address, chainId);
     }
     return rows.sort((a, b) => (b.usd == null ? -1 : Math.abs(b.usd)) - (a.usd == null ? -1 : Math.abs(a.usd)));
   }

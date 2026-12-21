@@ -114,3 +114,70 @@ describe('cross-chain funding', () => {
     expect((await api.verify(transfer)).done).toBe(true);
   });
 });
+
+describe('funding source picker', () => {
+  const eth = { chainId: 1, symbol: 'ETH', address: '0x' + '00'.repeat(20), decimals: 18 };
+  const sourceToken = { ...usdc, verificationStatus: 'verified' };
+  const other = { ...usdc, symbol: 'WETH', decimals: 18, address: '0x' + '55'.repeat(20), verificationStatus: 'verified' };
+  const dest = { kind: 'wallet', name: 'Morpho collateral', token: eth };
+  function picker(index: object[], cold = false) {
+    const nodes = new Map();
+    function $(id: string) {
+      if (!nodes.has(id)) nodes.set(id, { showModal() {}, close() {}, replaceChildren() {}, value: '' });
+      return nodes.get(id);
+    }
+    const chains = [5042, 1, 8453].map(id => ({ id, name: String(id), chainType: 'EVM', diamondAddress: router }));
+    const loadTokens = vi.fn(async (id: number) => id === 8453 ? [sourceToken, other] : [eth]);
+    const discover = vi.fn(async (_owner, add) => index.forEach(add));
+    const tokenBalance = vi.fn(async (): Promise<number | null> => null);
+    const portfolio = readFileSync(new URL('../../portfolio.js', import.meta.url), 'utf8');
+    const app = runInNewContext(portfolio + '\n' + source +
+      '\nObject.assign(Portfolio, { discover, earlyBalances: async () => {} }); ({openFunding,fund})', {
+      $, account: owner, window: {}, FORK: 0, clearTimeout, setTimeout, localStorage: {}, sw: { chains }, RPCS: {},
+      walletProvider: () => ({ request: async () => '0x13b2' }), home: cold ? {} : { owner, index, at: new Date(), chains: {} },
+      discover, loadTokens, tokenBalance, chainLabel: String, fmtAmt: String, PIN: ['USDC'],
+      isNative: (t: typeof eth) => t.address === eth.address, ethers: { ZeroAddress: eth.address, isAddress: Boolean },
+      setPicker(button: { value: string }, _choices: unknown, value: unknown) { button.value = String(value); },
+    });
+    return { $, app, loadTokens, discover, tokenBalance };
+  }
+
+  it.each([false, true])('prefers the funded contract over Arc USDC, including direct visits (%s)', async cold => {
+    const { $, app, discover } = picker([{ ...other, usd: 1500, amt: 0.5 }, { ...sourceToken, usd: 2, amt: 2 }], cold);
+    await app.openFunding(dest, '1000');
+    expect(discover).toHaveBeenCalledTimes(cold ? 1 : 0);
+    expect($('fundChain').value).toBe('8453');
+    expect(app.fund.tokens[$('fundToken').value]).toBe(other);
+    expect($('fundAmt').value).toBe('');
+  });
+
+  it('skips a no-op transfer and an unrelated contract with the same symbol', async () => {
+    const { $, app } = picker([{ ...eth, amt: 1, usd: 3000 }, { ...usdc, address: router, amt: 250, usd: 250 },
+      { ...sourceToken, amt: 10, usd: 10 }]);
+    await app.openFunding(dest, '5');
+    expect($('fundChain').value).toBe('8453');
+    expect(app.fund.tokens[$('fundToken').value]).toBe(sourceToken);
+    expect($('fundAmt').value).toBe('5');
+  });
+
+  it('skips a stale indexed balance when the live balance is zero', async () => {
+    const { $, app, tokenBalance } = picker([{ ...other, usd: 2000, amt: 1 }, { ...sourceToken, usd: 10, amt: 10 }]);
+    tokenBalance.mockResolvedValueOnce(0).mockResolvedValue(10);
+    await app.openFunding(dest);
+    expect(app.fund.tokens[$('fundToken').value]).toBe(sourceToken);
+  });
+
+  it('preserves a manual network change during automatic selection', async () => {
+    const { $, app, loadTokens } = picker([{ ...sourceToken, amt: 10, usd: 10 }]);
+    let resolve!: (tokens: typeof sourceToken[]) => void;
+    loadTokens.mockReturnValueOnce(new Promise<typeof sourceToken[]>(r => { resolve = r; }));
+    const pending = app.openFunding(dest);
+    await vi.waitFor(() => expect(loadTokens).toHaveBeenCalled());
+    $('fundChain').value = '1';
+    await $('fundChain').onchange();
+    resolve([sourceToken]);
+    await pending;
+    expect($('fundChain').value).toBe('1');
+    expect(app.fund.tokens).toHaveLength(0);
+  });
+});

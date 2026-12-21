@@ -4,7 +4,7 @@ One page, no backend custody: your wallet signs transactions and can authorize s
 
 ## Browser wallets
 - **Connect wallet** lists extensions that share a provider with this page. Choose a wallet and, if it already shares accounts, choose an address. **Choose another account** opens the wallet's permission picker where supported.
-- Reloading the current tab reconnects the same wallet and account if still authorized. Uncheck **Reconnect this wallet on reload in this tab** when connecting to opt out. **Disconnect** forgets the selection so you can choose from all installed wallets again. On phones, open Vess in a wallet’s in-app browser. WalletConnect is unavailable.
+- Vess remembers the wallet and public address in this browser until you choose **Disconnect**. Reloading or reopening Vess reconnects the same account when the wallet is unlocked and still grants access. On phones, open Vess in a wallet’s in-app browser. WalletConnect is unavailable.
 - Hyperliquid and Derive trading keys expire within seven days. Reloading, changing accounts or disconnecting clears local secrets. Use **Revoke** to request venue-side removal or expiry with your wallet. Review open orders separately.
 - The transaction code has not been independently audited. Vess checks supported contracts, quote terms and wallet identity. Review every signature. Wallets with atomic batching can confirm grouped calls once. Other wallets confirm individual steps.
 - Home aggregates supported networks. My loans, deposits and PT controls show the wallet’s selected network. Use Refresh for an updated portfolio.
@@ -17,6 +17,7 @@ One page, no backend custody: your wallet signs transactions and can authorize s
 - **Claim on Merkl** opens the [wallet dashboard](https://app.merkl.xyz/users/). Connect the same address there. Use **Refresh** on Home after Merkl indexes a claim. Vess never requests a signature for this integration.
 
 ## Cross-chain funding
+- Search networks on Home or in the funding dialog. The funding dialog prioritizes networks with wallet balances and suggests a funded native or verified token when available. Search by symbol or contract address to change it.
 - Choose the source EVM network, token and amount in the market ticket. Vess requests a LI.FI route and shows the recipient, expected and minimum output, estimated fees and timing before the wallet confirms.
 - Hyperliquid routes target the perps account. Derive routes send USDC to the registered Ethereum address for the selected options manager. Supported lending routes deliver the selected market’s receipt tokens.
 - Rysk, GMX, gTrade, Borrow, PT Loop, Leverage and Fixed Rate can receive collateral in the connected wallet on the target chain. Review the position separately after delivery. The wallet may need native gas on that network.
@@ -31,6 +32,7 @@ One page, no backend custody: your wallet signs transactions and can authorize s
 - Use the sidebar toggle to expand or collapse navigation. Vess remembers the choice across screens and reloads. Phones use a drawer.
 - **Money map**: type an amount (USDC / USDT / ETH) → see the best move, with live branches for Lend, Borrow, 2× Leverage and Perps; click any market to jump there prefilled.
 - **Portfolio** combines wallet tokens, exchange equity and supplied assets, less debt. View all balances together, filter by network or select **Exchanges only**. Unpriced tokens stay visible. Missing reads are flagged.
+- **Hide under $1** filters small balances from the token breakdown and its subtotal. Net worth, debts and unpriced tokens stay visible. Portfolio icons use the verified token catalog and Trust Wallet assets, with initials as a fallback.
 - **Token breakdown** opens on the Wallet tab below “Where should your money go?” on Home after connecting. Search by symbol, network or contract. All holdings includes credit and exchange balances, with debts shown as negative amounts.
 - **Wallet** scans native balances and selected ERC-20 contracts on 16 networks, plus tokens discovered through Routescan. The list includes small balances and tokens outside Vess credit markets.
 - **Exchanges** includes Derive subaccounts, Hyperliquid spot balances, vaults and supported perps, plus estimated GMX and gTrade positions with supported collateral. Locked Rysk options and unsupported protocols are outside this estimate.

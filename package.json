@@ -1,7 +1,7 @@
 {
   "name": "vess",
   "private": true,
-  "description": "Vess: index.html frontend + TypeScript backend in server/. Commands run from the repo root forward to server/.",
+  "description": "Vess TypeScript backend. The React app lives in vess-terminal-frontend.",
   "scripts": {
     "postinstall": "npm --prefix server ci",
     "dev": "npm --prefix server run dev",

@@ -4,12 +4,12 @@ Vess: borrow, lend, leverage, fixed rate, PT loops, perps (6 venues), options (R
 Vess is noncustodial. Your wallet authorizes transactions and optional trading keys. Trading secrets stay in page memory. For Rysk covered calls and cash-secured puts, the browser connects directly to the [V12 taker API](https://github.com/rysk-finance/sdks/blob/main/docs/v12.md). The user approves collateral and signs the order in their wallet. Rysk submits the settlement transaction.
 
 - `server/`: TypeScript backend (Hono, Node 22.12+): market aggregation (rates, perps, options), Tenor and Derive relays. See [server/README.md](server/README.md).
-- `index.html` + `*.js`: the single-page frontend. The server serves one browser module, local libraries and a stylesheet. The asset manifest lives in `server/src/lib/frontend.ts`.
+- The React UI lives in the separate `vess-terminal-frontend` repository. Make frontend changes there. The root JavaScript files here support the legacy simulation and regression tests.
 - [FEATURES.md](FEATURES.md): what the product does.
 
 ## Portfolio
 
-Connect on **Home** and scroll below “Where should your money go?” to see your portfolio. Choose **Wallet** to see token balances by network or **All holdings** to include credit and exchange balances. Search by ticker, network or token address.
+Connect on **Home** to see your portfolio. Choose **Wallet** to see token balances by network or **All holdings** to include credit and exchange balances. Search by ticker, network or token address.
 
 When a comparable credit market offers a better estimated return, **Compare your rates** shows the annual difference. **Review** opens the relevant Credit screen with the position size filled in. Moving a position requires separate wallet actions.
 
@@ -34,9 +34,11 @@ Reconnect the same wallet in the same browser to resume tracking. Stopping track
 ```bash
 nvm use        # Node 22.12 or newer
 npm ci         # installs locked server dependencies
-npm run dev    # http://localhost:3000 (page + API, reloads on change)
+npm run dev    # http://localhost:3000 (API only)
 npm test       # backend tests
 ```
+
+Run `npm run dev` separately in `vess-terminal-frontend` and open http://localhost:5173.
 
 Config: copy `server/.env.example` to `server/.env` (never commit it). Docker: `docker build -f server/Dockerfile -t vess-server .`
 

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { ethers } from 'ethers';
 import { describe, expect, it, vi } from 'vitest';
 import { walletCatalog } from '../src/services/portfolio.js';
 
@@ -17,7 +18,7 @@ describe('Home portfolio', () => {
   it('keeps the shimmer until the last source settles, then labels missing data', async () => {
     const homeJs = readFileSync(new URL('../../home.js', import.meta.url), 'utf8');
     const field = () => ({
-      value: '', innerHTML: '', textContent: '', hidden: false, classList: { toggle() {} },
+      value: '', innerHTML: '', textContent: '', hidden: false, checked: false, classList: { toggle() {} },
       closest() { return this; }, querySelectorAll: () => [], replaceChildren() {},
       querySelector() { return this.innerHTML.includes('pf-shimmer'); },
     });
@@ -26,10 +27,10 @@ describe('Home portfolio', () => {
     let finishRates!: () => void;
     const initialRates = new Promise<void>(resolve => { finishRates = resolve; });
     const app = runInNewContext(homeJs.split('async function homeManage')[0] +
-      '\n scanChain = async () => chain; const done = loadHome(); ({home,renderHome,done})', {
+      '\n scanChain = async () => chain; const done = loadHome(); ({home,renderHome,renderBreakdown,done})', {
       $, document: { body: { dataset: { view: 'home' } }, querySelectorAll: () => [] },
       Portfolio: client(), account: owner, data: { rates: [{}] }, FORK: true, chainLabel: String,
-      initialRates, performance, measure() {}, requestAnimationFrame() {},
+      initialRates, performance, measure() {}, requestAnimationFrame() {}, setPicker() {},
       chain: { tokens: [token], loans: [], deposits: [], pt: [], missing: ['loans'] },
       renderMap() {}, esc: String, fits: vi.fn(), money: String, ethers: { ZeroAddress: zero },
     });
@@ -46,6 +47,33 @@ describe('Home portfolio', () => {
     expect($('hPortfolio').innerHTML).toContain('partial');
     expect($('hBalances').innerHTML).toContain('USDC');
     expect($('hNote').textContent).toContain('1 (loans)');
+    $('hHideSmall').checked = true;
+    app.home.index.push({ ...token, address: owner, symbol: 'SMALL', usd: 0.55 });
+    app.renderHome();
+    expect($('hPortfolio').innerHTML).toContain('$10.55');
+    expect($('hBalances').innerHTML).not.toContain('SMALL');
+    expect($('hTokTotal').textContent).toContain('$10.00');
+    $('hSearch').value = 'SMALL';
+    app.renderHome();
+    expect($('hBalanceState').textContent).toContain('under $1');
+    $('hSearch').value = '';
+    app.renderBreakdown([
+      { ...token, symbol: 'ONE', kind: 'w', usd: 1 },
+      { ...token, symbol: 'UNPRICED', kind: 'w', usd: null },
+      { ...token, symbol: 'DEBT', kind: 'd', usd: -0.05 },
+    ], 'all');
+    for (const symbol of ['ONE', 'UNPRICED', 'DEBT']) expect($('hBalances').innerHTML).toContain(symbol);
+  });
+
+  it('matches verified icons by chain and contract and falls back to a checksummed Trust Wallet path', () => {
+    const { icon } = client({ ethers });
+    const logoURI = 'https://coin-images.coingecko.com/coins/images/1/large/token.png';
+    const catalog = walletCatalog({ 1: [{ ...token, verificationStatus: 'verified', logoURI }] });
+    expect(icon(token, catalog)).toBe(logoURI);
+    expect(icon({ ...token, chainId: 10 }, catalog)).toBeNull();
+    expect(icon({ ...token, address: owner }, catalog)).toBeNull();
+    catalog[1][0].logoURI = 'https://assets.coingecko.com.invalid/coin.png';
+    expect(icon(token, catalog)).toBe('https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/' + ethers.getAddress(address) + '/logo.png');
   });
 
   it('reads USDC and FLUID without waiting for a catalog, index or price service', async () => {

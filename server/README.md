@@ -9,7 +9,7 @@ The server never holds wallet keys or funds. The Rysk endpoint supplies market d
 cd server
 npm ci
 cp .env.example .env        # optional; defaults work locally
-npm run dev                 # http://localhost:3000, reloads on change, serves the legacy index.html too
+npm run dev                 # http://localhost:3000, API only, reloads on change
 npm test                    # unit + API tests (offline)
 npm run test:live           # sanity checks against the real upstream APIs
 npm run build && npm start  # production build (dist/)
@@ -68,13 +68,13 @@ Run `npm --prefix server test -- test/capacity.test.ts test/cold-start.test.ts t
 - Set `CORS_ORIGINS` to explicit web origins. Production refuses wildcards. Only enable `TRUST_PROXY` when the origin accepts traffic exclusively from a trusted proxy that appends the real client IP as the final forwarded address.
 - Rates and perps refresh while idle. Outages retain the most recent snapshot with stale or source-error indicators. Inspect `Server-Timing`, `/health` and structured warnings. Review the example environment for cache lifetimes and per-minute limits.
 - Keep `TENOR_API_KEY` and any custom `ETH_RPC_URL` on the server. For multiple replicas, use an edge rate limiter or shared counter store. Each process has independent counters and needs its own snapshot directory.
-- The browser bundle requires the pinned JS distributions. The Docker build copies them to `vendor/` before pruning development dependencies. For a local full installation, `STATIC_DIR=..` serves the client from the repository root.
+- Run or deploy `vess-terminal-frontend` separately. Its Vite development server proxies `/api` to this service.
 
 ## Layout
 
 ```
 src/
-  index.ts            Node entry: server, legacy static files, warm-up, shutdown
+  index.ts            Node entry: server, warm-up, shutdown
   app.ts              middleware, routes, error handling
   config.ts           env validation (zod)
   types.ts            public response types

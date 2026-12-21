@@ -65,6 +65,8 @@ const batchFor = (url) => (url.includes('drpc.org') ? 3 : 10);
 
 // Shared request deadlines, wallet messages and local performance measurements.
 const timing = { api: 15000, status: 120000, book: 1000, account: 4000, ladder: 10000, positions: 30000 };
+const trustedLogo = src => typeof src === 'string' &&
+  /^https:\/\/(raw\.githubusercontent\.com|assets\.coingecko\.com|coin-images\.coingecko\.com|static\.debank\.com|li\.fi)\//i.test(src);
 // Coordinate browser-direct requests to each venue. A busy price feed should
 // never restart its own retry loop or block an unrelated provider.
 const venuePause = new Map();
@@ -156,4 +158,73 @@ function reviewAction(title, message, action) {
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), { once: true });
     dialog.showModal();
   });
+}
+
+// Keep the dropdown inside its owning dialog. The popover handles Escape and outside clicks.
+function setPicker(button, choices, value) {
+  function select(value) {
+    const item = choices.find(c => String(c.value) === String(value)) || choices[0];
+    button.value = item.value;
+    button.textContent = [item.label, item.detail].filter(Boolean).join(' · ');
+  }
+  select(value);
+  let menu = button.popoverTargetElement;
+  if (!menu) {
+    menu = document.createElement('div');
+    menu.id = button.id + 'Menu';
+    menu.popover = 'auto';
+    menu.className = 'choice-menu';
+    menu.innerHTML = '<input type="search" autocomplete="off" autofocus><div></div>';
+    button.after(menu);
+    button.popoverTargetElement = menu;
+  }
+  const search = menu.firstElementChild, list = menu.lastElementChild;
+  search.placeholder = button.id === 'fundToken' ? 'Search token or address' : 'Search networks';
+  search.setAttribute('aria-label', search.placeholder);
+  function show() {
+    const q = search.value.trim().toLowerCase();
+    const selected = choices.find(c => String(c.value) === button.value);
+    const matches = q ? choices.filter(c => [c.label, c.address].join(' ').toLowerCase().includes(q)) : choices;
+    list.innerHTML = matches.length ? '' : '<small>No matches</small>';
+    function append() {
+      const start = list.childElementCount;
+      list.insertAdjacentHTML('beforeend', matches.slice(start, start + 100).map(c => `<button type="button" class="sw-it${c === selected ? ' on' : ''}"
+        data-value="${esc(c.value)}" aria-pressed="${c === selected}">
+        ${c.logo ? img(c.logo, '', c.label) : ''}<span><b>${esc(c.label)}</b>${c.detail ? '<small>' + esc(c.detail) + '</small>' : ''}</span>
+        ${c.hint ? '<span class="num">' + esc(c.hint) + '</span>' : ''}${c === selected ? '<i aria-hidden="true">✓</i>' : ''}</button>`).join(''));
+    }
+    append();
+    list.scrollTop = 0;
+    list.onscroll = () => {
+      if (list.childElementCount < matches.length && list.scrollHeight - list.scrollTop < list.clientHeight + 160) append();
+    };
+  }
+  menu.onbeforetoggle = e => {
+    if (e.newState !== 'open') return;
+    const box = button.getBoundingClientRect(), below = innerHeight - box.bottom;
+    const above = below < 310 && box.top > below;
+    const width = Math.min(innerWidth - 24, Math.max(box.width, 280));
+    Object.assign(menu.style, { width: width + 'px', left: Math.min(box.left, innerWidth - width - 12) + 'px',
+      top: above ? 'auto' : box.bottom + 6 + 'px', bottom: above ? innerHeight - box.top + 6 + 'px' : 'auto',
+      maxHeight: Math.min(370, (above ? box.top : below) - 18) + 'px' });
+    search.value = '';
+    show();
+  };
+  search.oninput = show;
+  menu.onkeydown = e => {
+    if (e.key === 'Enter' && e.target === search) return list.querySelector('button')?.click();
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    if (e.key === 'ArrowDown') (e.target === search ? list.querySelector('button') : e.target.nextElementSibling)?.focus();
+    else (e.target.previousElementSibling || search).focus();
+  };
+  list.onclick = e => {
+    const option = e.target.closest('button');
+    if (!option || button.disabled) return;
+    menu.hidePopover();
+    button.focus();
+    if (button.value === option.dataset.value) return;
+    select(option.dataset.value);
+    button.dispatchEvent(new Event('change'));
+  };
 }

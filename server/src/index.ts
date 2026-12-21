@@ -1,7 +1,5 @@
-// HTTP server, optional static client, warm-up and graceful shutdown.
-import { resolve } from 'node:path';
+// HTTP server, warm-up and graceful shutdown.
 import { serve } from '@hono/node-server';
-import { frontend } from './lib/frontend.js';
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { errMsg, log } from './lib/log.js';
@@ -10,8 +8,6 @@ import { ratesCache } from './services/rates/index.js';
 import { warmOptions } from './services/options/index.js';
 
 const app = createApp();
-
-if (config.STATIC_DIR) app.route('/', frontend(resolve(config.STATIC_DIR)));
 
 const server = serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, (i) =>
   log.info('listening', { port: i.port, env: config.NODE_ENV }),

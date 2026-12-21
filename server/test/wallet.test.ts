@@ -3,7 +3,6 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const source = readFileSync(new URL('../../wallet.js', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 const a = '0x' + '11'.repeat(20), b = '0x' + '22'.repeat(20), c = '0x' + '33'.repeat(20);
 
 function provider(users: string[]) {
@@ -17,7 +16,7 @@ function provider(users: string[]) {
   };
 }
 
-function boot(legacy = false, storage = new Map<string, string>()) {
+function boot(legacy = false, storage = new Map<string, string>(), tab = new Map<string, string>()) {
   const first = provider([a]), second = provider([b, c]);
   const nodes = new Map();
   const choices: { textContent: string; onclick: () => Promise<void> }[] = [];
@@ -30,11 +29,10 @@ function boot(legacy = false, storage = new Map<string, string>()) {
       } });
     return nodes.get(id);
   }
-  $('rememberWallet').checked = /id="rememberWallet"[^>]*\bchecked\b/.test(html);
-  const sessionStorage = {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: storage.set.bind(storage), removeItem: storage.delete.bind(storage),
-  };
+  const store = (entries: Map<string, string>) => ({
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: entries.set.bind(entries), removeItem: entries.delete.bind(entries),
+  });
   const window = Object.assign(new EventTarget(), { ethereum: legacy ?
     { providers: [Object.assign(first, { isMetaMask: true }), Object.assign(second, { isRabby: true })] } : first });
   if (!legacy) window.addEventListener('eip6963:requestProvider', () => {
@@ -45,8 +43,8 @@ function boot(legacy = false, storage = new Map<string, string>()) {
   const errors = vi.fn(), loadPositions = vi.fn();
   const ui = runInNewContext('let account = null, walletChainId = null, positions = [];\n' + source +
     '\n({connect,disconnect,walletProvider,signer,resume:Wallets.resume,owner:()=>account})', {
-    sessionStorage, setTimeout, clearTimeout,
-    features:window, window, $, Event, document: { createElement: () => ({}), body: { dataset: { view: 'portfolio' } } },
+    localStorage: store(storage), sessionStorage: store(tab), setTimeout, clearTimeout,
+    features:window, window, $, Event, document: { createElement: () => ({ dataset: {} }), body: { dataset: { view: 'portfolio' } } },
     FORK: 0, log: vi.fn(), console: { error: errors }, renderPositions: vi.fn(), loadPositions,
     same: (x: string, y: string) => x === y, ethers: { getAddress: String, isAddress: Boolean,
       BrowserProvider: class { getSigner(address: string) { return address; } } },
@@ -108,21 +106,70 @@ describe('wallet reload', () => {
     expect(w.second.request.mock.calls.every(([call]: [{ method: string }]) => call.method === 'eth_accounts')).toBe(true);
   });
 
-  it('respects opting out and ignores a restore that finishes after a manual connection', async () => {
+  it('remembers a manual selection even when a previous restore finishes late', async () => {
     const storage = new Map([['vess-wallet', JSON.stringify({ key: 'name:Second', owner: c })]]);
     const w = boot(false, storage);
     let resolve!: (users: string[]) => void;
     w.second.request.mockReturnValueOnce(new Promise<string[]>(r => { resolve = r; }));
     const restoring = w.resume();
     const connected = w.connect();
-    w.$('rememberWallet').checked = false;
     await w.click('First');
     await w.click(a);
     await connected;
     resolve([c]);
     await restoring;
     expect(w.owner()).toBe(a);
-    expect(storage.has('vess-wallet')).toBe(false);
+    expect(JSON.parse(storage.get('vess-wallet')!)).toEqual({ key: 'name:First', owner: a });
+  });
+
+  it('keeps listening after the picker closes and ignores a stale account list after unlock', async () => {
+    vi.useFakeTimers();
+    const w = boot(false, new Map([['vess-wallet', JSON.stringify({ key: 'name:Second', owner: c })]]));
+    w.second.request.mockResolvedValue([]);
+    await w.resume();
+    const picker = w.connect();
+    w.cancel();
+    await picker;
+    await vi.runAllTimersAsync();
+    let resolve!: (users: string[]) => void;
+    w.second.request.mockReturnValueOnce(new Promise<string[]>(r => { resolve = r; }));
+    const old = w.second.listeners.get('connect')();
+    w.second.request.mockResolvedValue([c]);
+    await w.second.listeners.get('accountsChanged')([c]);
+    resolve([]);
+    await old;
+    expect(w.owner()).toBe(c);
+    w.window.dispatchEvent(Object.assign(new Event('storage'), { key: 'vess-wallet', newValue: null }));
+    expect(w.owner()).toBeNull();
+    expect(w.second.listeners.size).toBe(0);
+  });
+
+  it('migrates the tab preference and reconnects after unlock without prompting or switching accounts', async () => {
+    vi.useFakeTimers();
+    const storage = new Map<string, string>();
+    const tab = new Map([['vess-wallet', JSON.stringify({ key: 'name:Second', owner: c })]]);
+    const w = boot(false, storage, tab);
+    await w.resume();
+    expect(tab.size).toBe(0);
+    expect(storage.has('vess-wallet')).toBe(true);
+    w.second.request.mockResolvedValue([]);
+    w.second.listeners.get('accountsChanged')([]);
+    await vi.runAllTimersAsync();
+    expect(w.owner()).toBeNull();
+    w.second.request.mockResolvedValue([b]);
+    await w.second.listeners.get('accountsChanged')([b]);
+    expect(w.owner()).toBeNull();
+    w.second.request.mockResolvedValue([b, c]);
+    await w.second.listeners.get('accountsChanged')([b, c]);
+    expect(w.owner()).toBe(c);
+    expect(w.second.request.mock.calls.every(([call]: [{ method: string }]) => call.method === 'eth_accounts')).toBe(true);
+    w.second.request.mockResolvedValue([]);
+    w.second.listeners.get('disconnect')();
+    await w.disconnect();
+    await vi.runAllTimersAsync();
+    expect(storage.size).toBe(0);
+    expect(w.second.listeners.size).toBe(0);
+    expect(w.owner()).toBeNull();
   });
 });
 

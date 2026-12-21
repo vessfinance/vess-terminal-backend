@@ -5,7 +5,6 @@ import { ethers } from 'ethers';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
-import { frontend } from '../src/lib/frontend.js';
 import { swr } from '../src/lib/cache.js';
 import { limiter } from '../src/lib/rateLimit.js';
 import { fetchJson } from '../src/lib/http.js';
@@ -20,27 +19,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('requires both core datasets and serves only revalidatable public assets', async () => {
+it('requires both core datasets and exposes no frontend or local files', async () => {
   const app = createApp();
-  app.route('/', frontend(root));
-  expect((await app.request('/ready')).status).toBe(503);
-  expect((await app.request('/designs/console.html')).status).toBe(404);
-  expect((await app.request('/.env')).status).toBe(404);
-  const home = await app.request('/');
-  expect(home.headers.get('content-security-policy')).toContain("script-src 'self'");
-  expect(home.headers.get('content-security-policy')).toContain('https://api.merkl.xyz');
-  expect(home.headers.get('server-timing')).toContain('dur=');
-  const html = await home.text();
-  expect(html).not.toMatch(/onclick=|<script>|src="https:|charts.js/);
-  for (const url of ['/', '/vess.js', '/app.css', '/ethers.js', '/charts.js']) {
-    const response = await app.request(url);
-    expect(response.status).toBe(200);
-    const headers = { 'If-None-Match': response.headers.get('etag')! };
-    expect((await app.request(url, { headers })).status).toBe(304);
-    if (url === '/vess.js') {
-      const bundle = await response.text();
-      expect(() => new Function('"use strict";' + bundle)).not.toThrow();
-    }
+  const ready = await app.request('/ready');
+  expect(ready.status).toBe(503);
+  expect(ready.headers.get('content-security-policy')).toContain("script-src 'self'");
+  expect(ready.headers.get('server-timing')).toContain('dur=');
+  for (const path of ['/', '/index.html', '/vess.js', '/app.css', '/ethers.js', '/charts.js', '/designs/console.html', '/.env']) {
+    expect((await app.request(path)).status).toBe(404);
   }
 });
 

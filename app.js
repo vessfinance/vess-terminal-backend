@@ -818,7 +818,7 @@ const levOk = (r) =>
   KYBER[r.chainId] &&
   (r.liquidityUsd == null || r.liquidityUsd >= 1000);
 const mkey = (r) =>
-  [r.chainId, r.tx.kind === 'morpho' ? morphoId(r.tx.marketParams) : r.tx.pool, r.asset.address]
+  [r.chainId, r.tx.kind === 'morpho' ? morphoId(r.tx.marketParams) : r.tx.pool ?? r.tx.vault, r.asset.address]
     .join(':')
     .toLowerCase();
 const netAt = (r, L) => (r.colApy || 0) * L - r.apy * (L - 1);

@@ -61,13 +61,14 @@ async function loadHome() {
     // Reward pricing is separate from net worth and must not hold up the balance scan.
     merklRewards(owner).catch(() => null).then(rows => { run.rewards = rows; paint(); });
     const markets = loadAgg();
+    run.discovery = Portfolio.discover(owner, t => { run.index.push(t); paint(); }, warn);
     tasks.push(Portfolio.earlyBalances(owner, t => {
       if (!run.index.some(v => v.chainId === t.chainId && same(v.address, t.address))) run.index.push(t);
       paint();
     }).catch(() => warn('Initial token balances')), Portfolio.derive(owner, add, warn).catch(() => warn('Derive')),
       Portfolio.hyper(owner, add, warn, markets).catch(() => warn('Hyperliquid')),
       Portfolio.pools(owner, add, warn, markets).catch(() => warn('GMX and gTrade')),
-      Portfolio.discover(owner, t => { run.index.push(t); paint(); }, warn).then(()=>Portfolio.priceMissing(run.index)).then(paint).catch(() => warn('Token index')),
+      run.discovery.then(()=>Portfolio.priceMissing(run.index)).then(paint).catch(() => warn('Token index')),
       Portfolio.timeout(fxFetchPositions(owner, name => warn('Fixed rates on ' + name)), 95000)
         .then(rows => { run.fixed = rows; paint(); }).catch(() => warn('Fixed rates')));
   }
@@ -83,6 +84,7 @@ async function loadHome() {
     }
   }).catch(() => warn(chainLabel(id))));
   await Promise.all(tasks);
+  run.catalog = await catalog;
   if(run===home) measure('vess.home-scan',started);
   run.loading = false;
   run.at = new Date();
@@ -131,13 +133,17 @@ function renderBalanceTabs() {
 
 function renderBreakdown(rows, scope) {
   const query = $('hSearch').value.trim().toLowerCase();
-  const shown = rows.filter(t => (scope === 'all' || t.kind === 'w') &&
+  const matches = rows.filter(t => (scope === 'all' || t.kind === 'w') &&
     (!query || [t.symbol, t.source, t.address].some(s => s?.toLowerCase().includes(query))));
+  const shown = $('hHideSmall').checked
+    ? matches.filter(t => t.kind === 'd' || t.usd == null || t.usd < 0 || t.usd >= 1)
+    : matches;
   const subtotal = shown.reduce((sum, t) => sum + (t.usd ?? 0), 0);
   $('hTokTotal').textContent = !shown.length ? '' : shown.length + (shown.length === 1 ? ' balance' : ' balances') + ' · ' + portfolioMoney(subtotal);
   const empty = $('hBalanceState');
   empty.hidden = !!shown.length;
   empty.textContent = !account ? 'Connect a wallet to view your tokens.' :
+    !shown.length && matches.length ? 'All matching balances are under $1. Turn off the filter to see them.' :
     query ? 'No matches. Try another symbol or network.' :
     scope === 'wallet' && rows.length ? 'No wallet tokens found. Select All holdings to see your other balances.' :
     home.issues.size ? 'No balances returned. Some sources were unavailable. Refresh to retry.' : 'No balances found for this selection.';
@@ -147,12 +153,12 @@ function renderBreakdown(rows, scope) {
       ? t.amt.toExponential(4) : t.amt.toLocaleString('en-US', { maximumSignificantDigits: 10 });
     const value = t.usd == null ? 'Unpriced' : t.usd && Math.abs(t.usd) < 0.01
       ? (t.usd < 0 ? '−' : '') + '&lt;$0.01' : portfolioMoney(t.usd);
-    const icon = Portfolio.icon(t);
-    const badge = icon ? `<img src="${icon}" width="34" height="34" alt="">` : esc(t.symbol.slice(0, 2).toUpperCase());
-    const contract = t.address && t.address !== ethers.ZeroAddress && !icon && t.usd == null
+    const icon = Portfolio.icon(t, home.catalog);
+    const badge = icon ? `<img src="${esc(icon)}" referrerpolicy="no-referrer" loading="lazy" data-token-logo width="34" height="34" alt="">` : '';
+    const contract = t.address && t.address !== ethers.ZeroAddress && t.usd == null
       ? ' · ' + t.address.slice(0, 6) + '…' + t.address.slice(-4) : '';
     return `<li class="pf-line ${t.kind}">
-      <span class="pf-asset" title="${esc(t.address || t.symbol)}"><span class="coin" aria-hidden="true">${badge}</span><bdi>${esc(t.symbol)}</bdi><small>${esc(labels[t.kind] + t.source + contract)}</small></span>
+      <span class="pf-asset" title="${esc(t.address || t.symbol)}"><span class="coin" aria-hidden="true" data-symbol="${esc(t.symbol.slice(0, 2).toUpperCase())}">${badge}</span><bdi>${esc(t.symbol)}</bdi><small>${esc(labels[t.kind] + t.source + contract)}</small></span>
       <span class="num pf-qty">${amount}</span><span class="num pf-value${t.usd < 0 ? ' neg' : ''}">${value}</span>
     </li>`;
   }).join('');
@@ -208,6 +214,8 @@ function renderHome() {
   if (home.owner !== account) {
     home = emptyHome(account);
     $('hChain').value = '';
+    $('hChain').disabled = !account;
+    $('hChain').textContent = 'All networks & exchanges';
     $('hSearch').value = '';
   }
   const view = document.body.dataset.view;
@@ -221,11 +229,13 @@ function renderHome() {
   const active = new Set(all.map(t => String(t.chainId)));
   for (const [id, c] of Object.entries(home.chains)) if (c.loans.length || c.deposits.length || c.pt.length) active.add(id);
   for (const p of home.fixed) active.add(String(p.chain_id));
-  sel.innerHTML = '<option value="">All networks &amp; exchanges</option>' + [...nets]
+  const choices = [...nets]
     .sort((a, b) => Number(active.has(b)) - Number(active.has(a)) || chainLabel(+a).localeCompare(chainLabel(+b)))
-    .map(id => '<option value="' + Number(id) + '">' + esc(chainLabel(+id)) + '</option>').join('')
-    + (account && !FORK ? '<option value="exchanges">Exchanges only</option>' : '');
-  sel.value = cur;
+    .map(id => ({ value: id, label: chainLabel(+id), hint: active.has(id) ? 'Holdings' : '' }));
+  choices.unshift({ value: '', label: 'All networks & exchanges' });
+  if (!FORK) choices.push({ value: 'exchanges', label: 'Exchanges only' });
+  sel.disabled = false;
+  setPicker(sel, choices, cur);
   const want = sel.value, scope = renderBalanceTabs();
   $('hExchangePanel').hidden = !!FORK || !!(want && want !== 'exchanges');
   $('hRows').closest('section').hidden = want === 'exchanges';
@@ -378,7 +388,7 @@ function switchAsset(a) {
 }
 // open the screen that acts on this branch, prefilled
 function mapGo(s, r, m) {
-  if (s === 'lend') { $('lendAmt').value = m.amt; lendWant = (r ? isUsdt(r.asset.symbol) : mapAsset === 'USDT') ? 'USDT' : 'USDC'; lendChain = r ? String(r.chainId) : '';
+  if (s === 'lend') { $('lendAmt').value = m.amt; lendWant = (r ? isUsdt(r.asset.symbol) : mapAsset === 'USDT') ? 'USDT' : 'USDC'; lendChain = r ? String(r.chainId) : ''; lendKey = r ? mkey(r) : null;
     document.querySelectorAll('#lendSeg button').forEach(x => { x.classList.toggle('on', x.dataset.v === lendWant); x.setAttribute('aria-checked', x.dataset.v === lendWant); }); location.hash = '#lend'; }
   else if (s === 'borrow') { const a = r && isUsdt(r.asset.symbol) ? 'USDT' : 'USDC';
     $('amount').value = m.bAmt; $('collateral').value = m.amt; colAuto = false; $('asset').value = a; $('chain').value = r ? String(r.chainId) : '';
@@ -416,5 +426,6 @@ $('hBalanceTabs').onclick = e => {
   renderHome();
 };
 $('hSearch').oninput = () => { $('hBalances').scrollTop = 0; renderHome(); };
+$('hHideSmall').onchange = $('hSearch').oninput;
 $('hChain').onchange = () => { $('hBalances').scrollTop = 0; renderHome(); };
 $('hRefresh').onclick = () => { if (account) { homeDirty(); renderHome(); } else connect(); };

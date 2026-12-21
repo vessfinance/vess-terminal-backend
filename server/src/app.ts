@@ -38,6 +38,7 @@ export function createApp() {
           'https://raw.githubusercontent.com',
           'https://assets.coingecko.com',
           'https://coin-images.coingecko.com',
+          'https://static.debank.com',
           'https://li.fi',
         ],
         connectSrc: [
