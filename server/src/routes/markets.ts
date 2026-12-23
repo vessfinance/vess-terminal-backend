@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { perpsCache } from '../services/perps/index.js';
 import { ratesCache } from '../services/rates/index.js';
 import { lockstepYield } from '../services/lockstep.js';
+import { lockstepStats } from '../services/lockstepStats.js';
 import { portfolioTokens } from '../services/portfolio.js';
 
 export const markets = new Hono()
@@ -12,6 +13,13 @@ export const markets = new Hono()
     c.header('cache-control', 'no-store');
     if (!data.vaults && !data.markets)
       return c.json({ error: { code: 'LOCKSTEP_UNAVAILABLE', message: 'Lockstep data temporarily unavailable' } }, 503);
+    return c.json(data);
+  })
+  .get('/yield/stats', async (c) => {
+    const data = await lockstepStats();
+    c.header('cache-control', 'no-store');
+    if (!data.stats && !data.volume)
+      return c.json({ error: { code: 'STATS_UNAVAILABLE', message: 'Lockstep stats temporarily unavailable' } }, 503);
     return c.json(data);
   })
   .get('/portfolio/tokens', async (c) => {
