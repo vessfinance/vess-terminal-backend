@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { swr, type Swr } from '../lib/cache.js';
 import { fetchJson } from '../lib/http.js';
 
-const origin = 'https://lockstep-production-aafa.up.railway.app';
-const timestamp = z.number().int().positive();
+export const origin = 'https://lockstep-production-aafa.up.railway.app';
+export const timestamp = z.number().int().positive();
 const vaultFeed = z.object({ updatedAt: timestamp, vaults: z.record(z.string(), z.unknown()) });
 const marketFeed = z.object({
   updatedAt: timestamp,
@@ -27,6 +27,7 @@ const position = z.object({
   notional: num,
   avg7: num,
   avg30: num,
+  opened: num,
 });
 const vaults = [
   { slug: 'lagoon-usdc', name: 'Lagoon', chain: 'Ethereum' },
@@ -48,7 +49,7 @@ const vaultEntry = z.object({
     perps: z.array(position).catch([]),
     history: z.array(z.object({ t: timestamp, nav: z.number(), price: z.number() })).catch([]),
     settlements: z.array(z.object({ at: timestamp, kind: label, amount: num, price: num })).catch([]),
-    addresses: z.array(z.object({ label, address })).catch([]),
+    addresses: z.array(z.object({ label, address, chain: label.optional() })).catch([]),
     leverage: z.number().nonnegative(),
     estApy30: z.number().nullable(),
     fees: z.object({ performance: z.number().nullable(), entry: num, exit: num, management: num }),
@@ -119,7 +120,7 @@ const loanEntry = z.object({
     .nullish(),
 });
 const options = { timeoutMs: 7000, retries: 0 };
-const vaultCache = swr('lockstep-vaults-v3', 60000, async () => {
+const vaultCache = swr('lockstep-vaults-v4', 60000, async () => {
   const feed = await fetchJson<z.infer<typeof vaultFeed>>(origin + '/vaults', { ...options, schema: vaultFeed });
   const rows = vaults.flatMap((vault) => {
     const entry = vaultEntry.safeParse(feed.vaults[vault.slug]);
