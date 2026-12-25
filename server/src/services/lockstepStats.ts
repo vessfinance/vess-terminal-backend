@@ -2,13 +2,13 @@
 import { z } from 'zod';
 import { swr, type Swr } from '../lib/cache.js';
 import { fetchJson } from '../lib/http.js';
-import { origin, timestamp } from './lockstep.js';
+import { origin, timestamp, venues } from './lockstep.js';
 
 const count = z.number().int().nonnegative();
 const amount = z.number().nonnegative();
 const openPosition = z.object({
   asset: z.string().min(1).max(24),
-  venue: z.enum(['derive', 'paradex', 'hypercall']),
+  venue: venues,
   side: z.enum(['long', 'short']).nullable(),
   expiry: timestamp.max(8640000000000), // seconds
   units: amount,
@@ -26,7 +26,7 @@ const statsFeed = z.object({
   apyHistory: z.array(z.object({ t: timestamp, apy: z.record(z.string(), z.number()) })).catch([]),
 });
 
-const statsCache = swr('lockstep-stats-v1', 60_000, async () => {
+const statsCache = swr('lockstep-stats-v2', 60_000, async () => {
   const feed = await fetchJson<z.infer<typeof statsFeed>>(origin + '/stats', {
     timeoutMs: 7000,
     retries: 1,
@@ -42,7 +42,11 @@ const statsCache = swr('lockstep-stats-v1', 60_000, async () => {
       const row = openPosition.safeParse(raw);
       return row.success ? [row.data] : [];
     }),
-    apyHistory: feed.apyHistory.slice(-365),
+    // keys are venue:asset; earlier days also hold venues Lockstep has since dropped
+    apyHistory: feed.apyHistory.slice(-365).map(({ t, apy }) => ({
+      t,
+      apy: Object.fromEntries(Object.entries(apy).filter(([k]) => venues.safeParse(k.split(':')[0]).success)),
+    })),
   };
 });
 

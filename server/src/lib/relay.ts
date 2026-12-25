@@ -32,7 +32,9 @@ export async function relay(
   const publicRead =
     venue === 'Derive' &&
     !Object.keys(headers).length &&
-    /\/public\/(get_instrument|get_risk_universes|get_subaccounts|margin_watch|get_all_instruments|get_ticker|get_tickers)$/.test(url);
+    /\/public\/(get_instrument|get_risk_universes|get_subaccounts|margin_watch|get_all_instruments|get_ticker|get_tickers|get_currency|get_all_currencies|get_all_live_instruments|get_margin|get_funding_rate_history|get_option_settlement_prices|get_onchain_action_history)$/.test(
+      url,
+    );
   const key = !body || publicRead ? JSON.stringify([url, body]) : null;
   const send = async (): Promise<Reply> => {
     const r = await upstreamFetch(

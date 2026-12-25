@@ -59,6 +59,7 @@ it('handles outages, filters loan duplicates and expires cached previews without
         market,
         { ...market, slug: '../bad' },
         { ...market, network: 'base', slug: 'cbbtc-base' },
+        { ...market, network: 'hypercall', slug: 'btc-hypercall' },
         { ...market, slug: 'eth-derive', maturity: 1 },
         { ...market, slug: 'ant-derive', previews: null },
       ],
@@ -66,9 +67,11 @@ it('handles outages, filters loan duplicates and expires cached previews without
   );
   const [first, second] = await Promise.all([read(), read()]);
   expect(upstream).toHaveBeenCalledTimes(5);
-  const body = await first.json();
+  const body = (await first.json()) as { markets: { rows: unknown[] } };
   expect(body).toEqual(await second.json());
   expect(body).toMatchObject({ markets: { stale: false, rows: [{ perp: 'long', open: false, apy: -0.02 }] } });
+  expect(body.markets.rows).toHaveLength(1);
+  expect(body.markets).not.toHaveProperty('hedges');
   expect(JSON.stringify(body)).not.toContain('addresses');
   upstream.mockImplementation(async () => Response.json({ invalid: true }));
   vi.advanceTimersByTime(125000);
