@@ -11,7 +11,7 @@ const feeds = vi.hoisted(() => {
     return { promise, resolve };
   }
   const address='0x'+'11'.repeat(20),asset={address,symbol:'USDC',decimals:6};
-  const market={apy:0.03,ltv:0.7,lt:0.8,asset,collateral:asset,chainId:1,market:'Aave',protocol:'Aave',tx:{kind:'aave',pool:address}};
+  const market={apy:0.03,ltv:0.7,lt:0.8,asset,collateral:{...asset,symbol:'WETH',decimals:18},chainId:1,market:'Aave',protocol:'Aave',tx:{kind:'aave',pool:address}};
   return {
     market,address,
     pt: delayed(), fixed: delayed(), derive: delayed(),
@@ -21,8 +21,18 @@ const feeds = vi.hoisted(() => {
 });
 vi.mock('../src/services/rates/aave.js', () => ({ aave: async () => [{ ...feeds.market, rewardAddress: feeds.address }] }));
 vi.mock('../src/services/rates/spark.js', () => ({ spark: async () => [] }));
+vi.mock('../src/services/rates/aave4.js', () => ({ aave4: async () => [], aaveYields: () => ({}) }));
+vi.mock('../src/services/rates/compound.js', () => ({ compound: async () => [] }));
+vi.mock('../src/services/rates/venus.js', () => ({ venus: async () => [] }));
+vi.mock('../src/services/rates/lista.js', () => ({ lista: async () => [] }));
+vi.mock('../src/services/rates/curve.js', () => ({ curve: async () => [] }));
+vi.mock('../src/services/rates/liquity.js', () => ({ liquity: async () => [] }));
+vi.mock('../src/services/rates/euler.js', () => ({ euler: async () => [] }));
+vi.mock('../src/services/rates/tradable.js', () => ({ markTradable: (rows: object[]) => rows }));
+vi.mock('../src/services/rates/yields.js', () => ({ ownYield: () => 0, yieldCache: { peek: () => ({}), read: () => undefined } }));
 vi.mock('../src/services/rates/fluid.js', () => ({ fluid: async () => [] }));
 vi.mock('../src/services/rates/morpho.js', () => ({ morpho: async () => [], morphoVaults: async () => [] }));
+vi.mock('../src/services/rates/pendleMarkets.js', () => ({ ptMarkets: async () => [] }));
 vi.mock('../src/services/rates/pendle.js', () => ({ ptLoops: () => feeds.pt.promise }));
 vi.mock('../src/services/rates/tenor.js', () => ({ TENOR_API: '', fixedRates: () => feeds.fixed.promise }));
 vi.mock('../src/services/options/venues.js', () => ({
@@ -51,7 +61,7 @@ it('serves base rates before Merkl, PT and fixed feeds finish', async () => {
     ratesCache.warm();
     const first = await app.request('/api/rates');
     expect(first.headers.get('cache-control')).toBe('no-store');
-    expect(await first.json()).toMatchObject({ ethUsd: 2000, rates: [{ apy: 0.03 }], pending: ['pt', 'fixed', 'merkl'] });
+    expect(await first.json()).toMatchObject({ ethUsd: 2000, rates: [{ apy: 0.03 }], loans: [{ collateral: { usd: 2000 } }], pending: ['pt', 'fixed', 'merkl'] });
     finish(Response.json([{
       chainId: 1, protocol: { id: 'aave' }, action: 'BORROW', type: 'AAVE_NET_BORROWING', status: 'LIVE',
       identifier: 'abc', explorerAddress: feeds.address, apr: 0.5, liveCampaigns: 1, earliestCampaignEnd: '4000000000',

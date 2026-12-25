@@ -120,7 +120,7 @@ const loanEntry = z.object({
     .nullish(),
 });
 const options = { timeoutMs: 7000, retries: 0 };
-const vaultCache = swr('lockstep-vaults-v4', 60000, async () => {
+const vaultCache = swr('lockstep-vaults-v5', 60000, async () => {
   const feed = await fetchJson<z.infer<typeof vaultFeed>>(origin + '/vaults', { ...options, schema: vaultFeed });
   const rows = vaults.flatMap((vault) => {
     const entry = vaultEntry.safeParse(feed.vaults[vault.slug]);
@@ -155,7 +155,9 @@ const vaultCache = swr('lockstep-vaults-v4', 60000, async () => {
   return {
     updatedAt: Math.min(feed.updatedAt, ...rows.map((r) => r.updatedAt)),
     rows,
-    partial: rows.length < vaults.length,
+    // In the feed but unreadable. A vault that Lockstep no longer lists is not an error.
+    partial: vaults.some((v) => feed.vaults[v.slug] && !rows.some((r) => r.slug === v.slug)),
+    unlisted: vaults.filter((v) => !feed.vaults[v.slug]).map((v) => ({ slug: v.slug, name: v.name })),
   };
 });
 
@@ -242,7 +244,8 @@ const marketCache = swr('lockstep-markets-v2', 60000, async () => {
 });
 
 async function snapshot<T extends { updatedAt: number }>(cache: Swr<T>, delayedMs: number) {
-  const result = await cache.get().catch(() => null);
+  // After a restart the first visitor waits a moment instead of getting yesterday's numbers or none.
+  const result = await cache.fresh(600_000).catch(() => null);
   if (!result || result.expired) return null;
   const age = Date.now() - result.value.updatedAt;
   if (age > 600000 || age < -60000) return null;

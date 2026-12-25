@@ -5,6 +5,7 @@
 import { fetchJson, gql, mapLimit } from '../../lib/http.js';
 import type { PtRow } from '../../types.js';
 import { tok } from './common.js';
+import { marketTokens, payable, pendleAssets } from './pendleMarkets.js';
 import { MORPHO_API, marketParams, type MorphoMarket } from './morpho.js';
 
 const PENDLE = 'https://api-v2.pendle.finance/core/v1';
@@ -33,7 +34,7 @@ export async function ptLoops(): Promise<PtRow[]> {
       expiry: p.expiry, expired: Date.parse(p.expiry) <= Date.now(), fixedApy: p.details?.impliedApy ?? 0, underlyingApy: p.details?.aggregatedApy ?? null,
       pendleLiquidityUsd: p.details?.liquidity ?? 0, apy: m.state.borrowApy, ltv: lltv, lt: lltv,
       liquidityUsd: m.state.liquidityAssetsUsd, collateralUsd: m.state.collateralAssetsUsd ?? 0,
-      oraclePx: Number(m.state.price) / 1e36 * 10 ** (ca.decimals - la.decimals), routable: null,
+      inputs: [], oraclePx: Number(m.state.price) / 1e36 * 10 ** (ca.decimals - la.decimals), routable: null,
       asset: tok(la), collateral: tok(ca), tx: { kind: 'morpho', morpho: m.morphoBlue.address, marketParams: marketParams(m) } });
   }
 
@@ -44,11 +45,20 @@ export async function ptLoops(): Promise<PtRow[]> {
   const toks: Record<string, { tokensIn?: string[]; tokensOut?: string[] }> = {};
   await mapLimit(keys, 8, async k => {
     const [c, mkt] = k.split(':');
-    try { toks[k] = await fetchJson(`${PENDLE}/sdk/${c}/markets/${mkt}/tokens`, { retries: 1 }); } catch { /* unknown */ }
+    try { toks[k] = await marketTokens(+c!, mkt!); } catch { /* unknown */ }
   });
   for (const r of rows) {
     const t = toks[`${r.chainId}:${r.pendleMarket}`], a = r.asset.address.toLowerCase();
     r.routable = r.expired ? true : t ? !!(t.tokensIn?.includes(a) && t.tokensOut?.includes(a)) : null;
   }
+  // The deposit does not have to be the loan token: Pendle takes any of these for the first PT.
+  await Promise.all([...new Set(rows.map(r => r.chainId))].map(async c => {
+    const assets = await pendleAssets(c).catch(() => null);
+    if (assets)
+      for (const r of rows) {
+        const t = toks[`${r.chainId}:${r.pendleMarket}`];
+        if (r.chainId === c && t) r.inputs = payable(assets, (t.tokensIn ?? []).filter(x => t.tokensOut?.includes(x)), 'USD');
+      }
+  }));
   return rows;
 }

@@ -73,3 +73,22 @@ describe('mapLimit', () => {
     expect(out).toEqual([10, 20, 30, 40, 50, 60]); expect(peak).toBe(2);
   });
 });
+
+it('gives up on a refresh that never answers', async () => {
+  const { limited } = await import('../src/lib/cache.js');
+  await expect(limited(new Promise(() => {}), 'perps', 5)).rejects.toThrow('perps refresh timed out');
+  expect(await limited(Promise.resolve(1), 'perps', 5)).toBe(1);
+});
+
+it('waits for new data when what it has is too old, and keeps the old data if that fails', async () => {
+  const { swr } = await import('../src/lib/cache.js');
+  let n = 0;
+  const cache = swr('fresh-test', 1000, async () => {
+    if (++n === 3) throw Error('down');
+    return n;
+  });
+  expect((await cache.fresh(60_000)).value).toBe(1);
+  expect((await cache.fresh(60_000)).value).toBe(1);
+  expect((await cache.fresh(0)).value).toBe(2);
+  expect((await cache.fresh(0)).value).toBe(2);
+});

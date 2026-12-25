@@ -23,6 +23,8 @@ interface Cached<T> {
 }
 export interface Swr<T> {
   get(): Promise<Cached<T>>;
+  /** Like get(), but waits for a refresh when the value is older than maxMs. */
+  fresh(maxMs: number): Promise<Cached<T>>;
   read(): Cached<T> | undefined;
   status(): CacheStatus;
   peek(): T | undefined;
@@ -67,6 +69,20 @@ function writeSnapshot(name: string, at: number, value: unknown) {
   }
 }
 
+// A laptop that sleeps mid-request can leave a fetch that never settles. Without a limit that one
+// refresh would block every later one, and the cache would serve the same data for days.
+const LOAD_LIMIT_MS = 90_000;
+export function limited<T>(task: Promise<T>, name: string, ms = LOAD_LIMIT_MS): Promise<T> {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    task,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error(name + ' refresh timed out')), ms);
+      timer.unref();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxStaleMs = 10 * 60_000): Swr<T> {
   const snap = config.NODE_ENV === 'test' ? null : readSnapshot<T>(name);
   let value: T | undefined = snap?.value,
@@ -81,7 +97,7 @@ export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxS
     (inflight ??= Promise.resolve().then(async () => {
       const t0 = Date.now();
       try {
-        const v = await load();
+        const v = await limited(load(), name);
         value = v;
         at = Date.now();
         lastError = null;
@@ -116,6 +132,16 @@ export function swr<T>(name: string, ttlMs: number, load: () => Promise<T>, maxS
       if (cached) return cached;
       const v = await refresh();
       return { value: v, ageMs: 0, stale: false };
+    },
+    async fresh(maxMs) {
+      if (value !== undefined && Date.now() - at < maxMs) return c.get();
+      if (!inflight && Date.now() < retryAt) return c.get();
+      try {
+        await refresh();
+      } catch (e) {
+        if (value === undefined) throw e;
+      }
+      return c.get();
     },
     peek: () => value,
     status: () => ({ name, durationMs, ageMs: at ? Date.now() - at : null, refreshing: !!inflight, lastError }),

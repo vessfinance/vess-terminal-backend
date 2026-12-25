@@ -135,7 +135,7 @@ const volumeCache = swr('lockstep-volume-v1', 5 * 60_000, async () => {
 });
 
 async function snapshot<T extends { updatedAt: number }>(cache: Swr<T>, delayedMs: number, maxMs: number) {
-  const result = await cache.get().catch(() => null);
+  const result = await cache.fresh(maxMs).catch(() => null);
   if (!result) return null;
   const age = Date.now() - result.value.updatedAt;
   if (age > maxMs || age < -60_000) return null;

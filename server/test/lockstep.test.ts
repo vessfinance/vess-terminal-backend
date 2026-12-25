@@ -48,7 +48,7 @@ it('handles outages, filters loan duplicates and expires cached previews without
   const partial = await read();
   expect(partial.status).toBe(200);
   expect(await partial.json()).toMatchObject({
-    vaults: { partial: true, rows: [{ name: 'Lagoon', estApy30: null }] },
+    vaults: { partial: true, unlisted: [{ name: 'T3tris' }], rows: [{ name: 'Lagoon', estApy30: null }] },
     markets: null,
   });
   upstream.mockImplementation(async () =>

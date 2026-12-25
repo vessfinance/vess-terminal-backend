@@ -22,7 +22,7 @@ From the repository root, `docker compose up --build` mounts a persistent cache 
 | Route | What | Cache |
 |---|---|---|
 | `GET /api/portfolio/tokens` | Public LI.FI token metadata for portfolio scans. Includes native currencies and verified tokens, with a smaller selection on large networks. | 5 min |
-| `GET /api/rates` | Borrow (`rates`), lend, PT-loop (`pt`) and fixed-rate (`fixed`) markets from Aave, Morpho, Spark, Fluid, Pendle, Tenor | 60 s |
+| `GET /api/rates` | USDC and USDT against ETH (`rates`), every dollar loan against every supported collateral (`loans`), lend, PT-loop (`pt`) and fixed-rate (`fixed`) markets from Aave v3 and v4, Morpho, Spark, Fluid, Compound, Venus, Lista, Curve, Liquity, Euler, Pendle, Tenor | 60 s |
 | `GET /api/yield/lockstep` | Lockstep USDC vaults and options/perpetual market previews. Read-only. | 60 s per feed |
 | `GET /api/yield/stats` | Anonymous totals and open positions from the Lockstep keeper, plus Derive's trading volume for the `lockstep` referral code. Read-only. | 60 s, volume 5 min |
 | `GET /api/perps` | Every perp market on Hyperliquid (incl. HIP-3), GMX, gTrade, Lighter, Aster, dYdX | 15 s |
@@ -83,7 +83,7 @@ src/
   types.ts            public response types
   lib/                http (timeouts/retries), cache (SWR), rateLimit, log
   routes/             markets (rates, perps), tenor relay
-  services/rates/     aave, morpho, spark, fluid, pendle, tenor (fixed)
+  services/rates/     aave, aave4, morpho, spark, fluid, compound, venus, lista, curve, liquity, euler, pendle, tenor (fixed)
   services/perps/     hyperliquid, gmx, gtrade, books (lighter, aster, dydx)
   services/options/   Derive ladder and Rysk Earn inventory
 test/                 vitest: units, lib, api (offline) + live (LIVE=1)

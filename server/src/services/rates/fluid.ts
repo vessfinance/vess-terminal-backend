@@ -1,7 +1,7 @@
 // Fluid: T1 vaults (single collateral / single debt) for borrowing, fTokens for lending.
 import { fetchJson } from '../../lib/http.js';
 import type { BorrowRow, LendRow, Token } from '../../types.js';
-import { BORROW, COLLATERAL, tok } from './common.js';
+import { BACKING, EARN, LOANS, priced } from './common.js';
 
 const API = 'https://api.fluid.instadapp.io/v2';
 const CHAINS: Record<string, string> = { 1: 'Ethereum', 42161: 'Arbitrum', 8453: 'Base', 137: 'Polygon', 56: 'BSC', 9745: 'Plasma' };
@@ -18,19 +18,19 @@ export async function fluid(): Promise<(BorrowRow | LendRow)[]> {
   const settled = await Promise.allSettled([
     ...Object.entries(CHAINS).map(async ([id, chain]): Promise<BorrowRow[]> => {
       const vaults = await fetchJson<FVault[]>(`${API}/${id}/vaults`);
-      return vaults.filter(v => v.type === '1' && COLLATERAL.test(v.supplyToken.token0.symbol) && BORROW.test(v.borrowToken.token0.symbol)).map(v => {
+      return vaults.filter(v => v.type === '1' && BACKING.test(v.supplyToken.token0.symbol) && LOANS.test(v.borrowToken.token0.symbol)).map(v => {
         const b = v.borrowToken.token0;
         return { protocol: 'Fluid', chainId: +id, chain, market: `Vault #${v.id}`, rewardAddress: v.address, apy: +v.borrowRate.vault.rate / 1e4,
           ltv: v.collateralFactor / 1e4, lt: v.liquidationThreshold / 1e4, colApy: +v.supplyRate.vault.rate / 1e4,
-          liquidityUsd: (Number(v.borrowable) / 10 ** b.decimals) * +b.price, asset: tok(b), collateral: tok(v.supplyToken.token0), tx: { kind: 'fluid', vault: v.address } };
+          liquidityUsd: (Number(v.borrowable) / 10 ** b.decimals) * +b.price, asset: priced(b, b.price), collateral: priced(v.supplyToken.token0, v.supplyToken.token0.price), tx: { kind: 'fluid', vault: v.address } };
       });
     }),
     ...Object.entries(CHAINS).map(async ([id, chain]): Promise<LendRow[]> => {
       const { data } = await fetchJson<{ data: FLend[] }>(`${API}/lending/${id}/tokens`);
-      return data.filter(t => BORROW.test(t.asset.symbol)).map(t => ({
+      return data.filter(t => EARN.test(t.asset.symbol)).map(t => ({
         side: 'lend', protocol: 'Fluid', chainId: +id, chain, market: t.symbol, rewardAddress: t.address, apy: +t.totalRate / 1e4,
         tvlUsd: Number(t.totalAssets) / 10 ** t.decimals * +t.asset.price, roomUsd: null, liquidityUsd: null,
-        asset: tok({ ...t.asset, address: t.assetAddress }), tx: { kind: 'vault', vault: t.address } }));
+        asset: priced({ ...t.asset, address: t.assetAddress }, t.asset.price), tx: { kind: 'vault', vault: t.address } }));
     }),
   ]);
   if(settled.every(r=>r.status==='rejected')) throw Error('All Fluid networks unavailable');

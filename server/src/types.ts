@@ -1,15 +1,22 @@
 // Response shapes of the public API. The frontend in vess-terminal-frontend consumes exactly these,
 // so import them from here instead of redefining: `import type { RatesPayload } from '<server>/src/types'`.
 
-export interface Token { symbol: string; address: string; decimals: number }
+export interface Token { symbol: string; address: string; decimals: number; usd?: number }
 
 export interface MorphoMarketParams { loanToken: string; collateralToken: string; oracle: string; irm: string; lltv: string }
 
 /** How the frontend talks to the market on-chain. */
 export type TxTarget =
-  | { kind: 'aave'; pool: string }                                     // Aave v3 / SparkLend Pool
+  // Aave v3 / SparkLend pool. emode: the mode this pair needs, base: what the pool allows without it.
+  | { kind: 'aave'; pool: string; emode?: number; base?: { ltv: number; lt: number } }
+  | { kind: 'aave4'; spoke: string; reserve: number; back?: number }    // Aave v4 spoke: the loan (or deposit) and its collateral
+  | { kind: 'compound'; comet: string }                                 // Compound v3 market
   | { kind: 'morpho'; morpho: string; marketParams: MorphoMarketParams } // Morpho Blue market
   | { kind: 'fluid'; vault: string }                                    // Fluid T1 vault
+  | { kind: 'venus'; pool: string; vault: string; back?: string }       // Venus core pool: the token that lends, and the one that holds the collateral
+  | { kind: 'euler'; vault: string; back: string }                     // Euler v2: the same with vaults
+  | { kind: 'curve'; vault: string }                                   // Curve controller, crvUSD against one collateral
+  | { kind: 'liquity'; vault: string; manager: string; rate: string }  // Liquity v2 branch. The borrower sets the rate
   | { kind: 'vault'; vault: string };                                   // ERC-4626 (Morpho vaults, Fluid lending)
 
 interface Incentives {
@@ -17,19 +24,23 @@ interface Incentives {
   merkl?: { apr: number; tokens: string[]; description: string; endsAt: number };
 }
 
-/** Borrow a stablecoin against ETH. apy/colApy/ltv/lt are fractions (0.05 = 5%). */
+/** Borrow a token against ETH, BTC or a yield-bearing token. apy/colApy/ltv/lt are fractions (0.05 = 5%). */
 export interface BorrowRow extends Incentives {
   side?: undefined;
   protocol: string; chainId: number; chain: string; market: string;
   apy: number;            // borrow APY
   ltv: number;            // borrow limit
   lt: number;             // liquidation threshold
-  colApy: number;         // what the ETH collateral earns
+  colApy: number;         // what the collateral earns: its own yield plus what the lender pays
+  colYield?: number;      // its own yield alone
+  tradable?: false;       // cannot be sold for close to its price, so it cannot be multiplied
+  min?: number;           // smallest loan, in the loan token
+  full?: boolean;         // takes no more collateral; listed so an open position is still found
   liquidityUsd: number | null;
   asset: Token; collateral: Token; tx: TxTarget;
 }
 
-/** Deposit a stablecoin to earn. */
+/** Deposit a token to earn. */
 export interface LendRow extends Incentives {
   side: 'lend';
   protocol: string; chainId: number; chain: string; market: string;
@@ -54,7 +65,22 @@ export interface PtRow {
   oraclePx: number;            // Morpho's value of 1 PT in loan-token units
   routable: boolean | null;    // Pendle can trade loan token ⇄ PT (null = unknown)
   asset: Token; collateral: Token;
+  inputs: Token[];             // what the first PT can be bought with, next to the loan token
   tx: Extract<TxTarget, { kind: 'morpho' }>;
+}
+
+/** A Pendle PT to buy and hold: pays one dollar or one ETH on its date. */
+export interface PtMarket {
+  side: 'fixed-pt';
+  chainId: number; chain: string;
+  name: string;                // what it is made of, "siUSD"
+  pendleMarket: string;
+  expiry: string; expired: boolean;
+  apy: number;                 // fixed when you buy
+  unit: 'USD' | 'ETH';
+  liquidityUsd: number;
+  pt: Token;
+  inputs: Token[];             // tokens Pendle trades for it, both ways
 }
 
 /** Morpho Midnight fixed-rate market × maturity (via Tenor). Rates are APRs before fees. */
@@ -71,11 +97,13 @@ export interface FixedRow {
 export type RateRow = BorrowRow | LendRow | PtRow | FixedRow;
 
 export interface RatesPayload {
-  pending?: ('pt' | 'fixed' | 'merkl')[];
+  pending?: ('pt' | 'pts' | 'fixed' | 'merkl')[];
   updatedAt: string | null;
   ethUsd: number | null;
   errors: Record<string, string>; // source → last error (its previous data is still served)
-  rates: BorrowRow[]; lend: LendRow[]; pt: PtRow[]; fixed: FixedRow[];
+  rates: BorrowRow[];     // USDC/USDT against ETH, what leverage uses
+  loans: BorrowRow[];     // every dollar loan against every supported collateral, `rates` included
+  lend: LendRow[]; pt: PtRow[]; pts: PtMarket[]; fixed: FixedRow[];
 }
 
 // ---------- perps ----------

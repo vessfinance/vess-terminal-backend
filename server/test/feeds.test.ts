@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { aave } from '../src/services/rates/aave.js';
 import { fluid } from '../src/services/rates/fluid.js';
-import { morpho, morphoVaults } from '../src/services/rates/morpho.js';
+import { morpho, morphoVaults, vaultRoom } from '../src/services/rates/morpho.js';
 import { ptLoops } from '../src/services/rates/pendle.js';
+import { ptMarkets, unitOf } from '../src/services/rates/pendleMarkets.js';
 import { fixedRates } from '../src/services/rates/tenor.js';
 import { hyperliquid } from '../src/services/perps/hyperliquid.js';
 import { gmx } from '../src/services/perps/gmx.js';
@@ -85,6 +86,45 @@ it('normalizes credit protocol rates, collateral and redemption units', async ()
   expect((await ptLoops())[0]).toMatchObject({ expired: true, fixedApy: 0.04, oraclePx: 1 });
   expect((await fluid())[0]).toMatchObject({ apy: 0.021, tvlUsd: 100 });
   expect((await fixedRates())[0]).toMatchObject({ lendLiq: 20, lendRate: 0.05 });
+});
+it('lists every loan against every collateral, with prices', async () => {
+  const at = (n: number) => '0x' + String(n).repeat(40);
+  const reserve = (symbol: string, n: number, usd: string, maxLTV: string) => ({
+    aToken: { address: at(n) },
+    vToken: { address: at(n) },
+    underlyingToken: { symbol, address: at(n), decimals: 18 },
+    usdExchangeRate: usd,
+    supplyInfo: {
+      apy: { value: '0.01' },
+      total: { value: '100' },
+      maxLTV: { value: maxLTV },
+      liquidationThreshold: { value: '0.8' },
+      canBeCollateral: true,
+      supplyCap: { usd: '0', amount: { value: '0' } },
+    },
+    borrowInfo: { apy: { value: '0.05' }, borrowingState: 'ENABLED', availableLiquidity: { usd: '1000' } },
+  });
+  const reserves = [
+    reserve('USDC', 1, '1', '0'),
+    reserve('GHO', 2, '1', '0'),
+    reserve('WETH', 3, '2000', '0.75'),
+    reserve('cbBTC', 4, '50000', '0.7'),
+    reserve('LINK', 5, '20', '0.5'),
+  ];
+  fixture((_url, body) =>
+    body.includes('chains {')
+      ? { data: { chains: [{ chainId: 1, name: 'Ethereum' }] } }
+      : { data: { markets: [{ name: 'Aave', address, chain: { chainId: 1, name: 'Ethereum' }, reserves }] } },
+  );
+  const rows = await aave();
+  const loans = rows.filter((r) => !r.side) as { asset: { symbol: string }; collateral: { symbol: string; usd: number } }[];
+  expect(loans.map((r) => r.collateral.symbol + '>' + r.asset.symbol)).toEqual([
+    'WETH>USDC', 'WETH>GHO', 'WETH>cbBTC', 'cbBTC>USDC', 'cbBTC>GHO', 'cbBTC>WETH', 'LINK>USDC', 'LINK>GHO', 'LINK>WETH', 'LINK>cbBTC',
+  ]);
+  expect(loans[3].collateral.usd).toBe(50000);
+  expect(rows.filter((r) => r.side === 'lend').map((r) => [r.asset.symbol, (r as { tvlUsd: number }).tvlUsd])).toEqual([
+    ['USDC', 100], ['GHO', 100], ['WETH', 200000], ['cbBTC', 5000000],
+  ]);
 });
 it('keeps market identifiers and normalizes prices across the six perp venues', async () => {
   const symbol = 'BTC',
@@ -178,4 +218,33 @@ it('publishes Derive contracts ahead of REST prices', async () => {
   const rows = await deriveChains((rows) => updates(rows[0]?.bid));
   expect(updates).toHaveBeenCalledWith(null);
   expect(rows[0]).toMatchObject({ u: 'ETH', k: 1000, bid: 10, ask: 12, idx: 1200 });
+});
+
+it('reads the room left in a vault from its supply queue', () => {
+  const at = (supplyQueueIndex: number | null, supplyCapUsd: number | null, supplyAssetsUsd: number | null) => ({
+    supplyQueueIndex, supplyCapUsd, supplyAssetsUsd,
+  });
+  expect(vaultRoom([at(0, 100, 40), at(1, 50, 80), at(null, 1000, 0)])).toBe(60);
+  expect(vaultRoom([at(null, 1000, 0)])).toBe(0); // nothing in the queue: closed to deposits
+  expect(vaultRoom([at(0, null, 5)])).toBeNull();
+  expect(vaultRoom(undefined)).toBeNull();
+});
+
+it('lists PTs that pay out in dollars or ETH with the tokens that buy them', async () => {
+  const at = (n: string) => '0x' + n.repeat(40), soon = new Date(Date.now() + 182.5 * 86400_000).toISOString();
+  const pt = (n: string, name: string, expiry = soon) => ({ name, address: at(n), pt: '1-' + at(n), expiry, details: { impliedApy: 0.1, liquidity: 5e5 } });
+  const asset = (n: string, symbol: string, usd: number, decimals = 18) => ({ address: at(n), symbol, decimals, price: { usd } });
+  fixture(url => {
+    if (!url.includes('/1/')) return { markets: [], assets: [] };
+    if (url.endsWith('/assets/all')) return [asset('a', 'USDC', 1, 6), asset('b', 'WETH', 2000), asset('c', 'USDT', 1, 6), asset('1', 'PT-siUSD', 0.953),
+      asset('2', 'PT-NVDA', 140), asset('3', 'PT-stETH', 1907), asset('4', 'PT-old', 1)];
+    if (url.endsWith('/markets/active')) return { markets: [pt('1', 'siUSD'), pt('2', 'NVDA'), pt('3', 'wstETH')] };
+    if (url.endsWith('/markets/inactive')) return { markets: [pt('4', 'old', new Date(Date.now() - 86400_000).toISOString()), pt('5', 'ancient', '2024-01-01')] };
+    return { tokensIn: [at('a'), at('b')], tokensOut: [at('a'), at('b'), at('c')] };
+  });
+  const rows = await ptMarkets();
+  expect(rows.map(r => [r.name, r.unit, r.expired, r.inputs.map(t => t.symbol).join()]).sort()).toEqual([
+    ['old', 'USD', true, 'USDC,USDT'], ['siUSD', 'USD', false, 'USDC'], ['wstETH', 'ETH', false, 'WETH'],
+  ]);
+  expect(unitOf(0.7, 0.05, 0.5, 2000)).toBeNull();
 });
