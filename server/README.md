@@ -30,6 +30,8 @@ From the repository root, `docker compose up --build` mounts a persistent cache 
 | `GET /api/options` | Derive assets and expiries. `?u=ETH` returns the ETH ladder. Expiries appear progressively during startup. | 90 s |
 | `GET /api/options/rysk` | Covered call and cash-secured put markets from the Rysk V12 inventory. Both options endpoints can return pending data during startup. | 30 s |
 | `POST /api/derive/<public\|private>/<method>` | Allow-listed relay to Derive's JSON-RPC (its API refuses browser origins). User's signed `X-Derive*` headers pass through | none |
+| `POST /api/derive/mainnet/<public\|private>/<method>` | Allow-listed relay for funding positions, signed with the trading key the owner registered. USDC transfers and read-only keys need the owner's own signature. 300/min per IP | none |
+| `POST /api/yield/margin` | Derive portfolio margin per unit for up to four option and perpetual legs | 60 s |
 | `GET /health` | Liveness, cache ages, source timings and last errors | none |
 | `GET /ready` | Returns 503 until rates and perp markets both contain data | none |
 
@@ -38,7 +40,7 @@ Errors are always `{ "error": { "code", "message" } }`.
 
 ## Lockstep Yield
 
-The server reads the public JSON feeds used by [Vaults](https://www.lockstep.fund/vaults) and [Explore](https://www.lockstep.fund/explore). The URLs and schemas in `src/services/lockstep.ts` depend on Lockstep's web app and may change. No user credentials or signed payloads are sent. New vault slugs and networks need an explicit mapping. Vess signs vault actions in the browser against pinned destinations. The separate Derive relay supports instrument metadata, portfolio margin discovery, RFQ creation, quote preview, cancellation and owner-signed execution. Signed calls are never retried. Vess has no automatic close service.
+The server reads the public JSON feeds used by [Vaults](https://www.lockstep.fund/vaults) and [Explore](https://www.lockstep.fund/explore). The URLs and schemas in `src/services/lockstep.ts` depend on Lockstep's web app and may change. No user credentials or signed payloads are sent. New vault slugs and networks need an explicit mapping. Vess signs vault actions in the browser against pinned destinations. The separate Derive relay supports instrument metadata, portfolio margin discovery, RFQ creation, quote preview, cancellation and owner-signed execution. Signed calls are never retried. Vess itself runs no automatic close service: the frontend hands protected orders and auto-close to the Lockstep keeper directly.
 
 Each of `vaults` and `markets` includes `rows`, `updatedAt` (Unix milliseconds) and `stale`. Rates and fees are fractions. Market expiry is in Unix milliseconds. The service omits expired markets and filters out duplicate chain-specific loan entries. An unavailable feed is null. If both feeds are unavailable the route returns 503. Snapshots older than ten minutes are withheld.
 

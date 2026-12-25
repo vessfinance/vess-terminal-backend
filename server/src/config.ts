@@ -23,6 +23,7 @@ const Env = z.object({
   DERIVE_RPM: setting(120),
   DERIVE_READ_RPM: setting(60),
   DERIVE_WRITE_RPM: setting(12),
+  DERIVE_TRADING_RPM: setting(300),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
