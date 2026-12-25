@@ -27,6 +27,7 @@ const position = z.object({
   notional: num,
   avg7: num,
   avg30: num,
+  longDays: num,
   opened: num,
 });
 const vaults = [
@@ -55,8 +56,10 @@ const vaultEntry = z.object({
     fees: z.object({ performance: z.number().nullable(), entry: num, exit: num, management: num }),
   }),
 });
+// The keeper still serves its last Hypercall and Tenor rows, frozen since Lockstep dropped both venues.
+export const venues = z.enum(['derive', 'paradex']);
 const marketEntry = z.object({
-  network: z.enum(['derive', 'paradex', 'hypercall']),
+  network: venues,
   slug: z
     .string()
     .max(100)
@@ -94,30 +97,12 @@ const marketEntry = z.object({
     optionsPerp: z.object({
       direction: z.enum(['buyFwd', 'sellFwd']),
       apy: z.number(),
+      leverage: num,
       apyStress: z.number().nullable(),
       breakevenFundingApr: z.number(),
       gate: z.object({ open: z.boolean() }),
     }),
   }),
-});
-
-const loanEntry = z.object({
-  network: z.enum(['ethereum', 'base', 'arc']),
-  marketId: z.string().uuid(),
-  underlying: label,
-  loanSymbol: label,
-  collateralSymbol: label,
-  maturity: timestamp.max(8640000000000),
-  capacity: z.number().positive(),
-  bestBorrowApr: z.number(),
-  preview: z.object({ apy: z.number(), fixedApr: num, hedgeCarryApr: num, liqMove: num }).nullish(),
-  previews: z
-    .object({
-      lendPerp: z
-        .object({ venue: label, apy: z.number(), apyStress: num, breakevenFundingApr: num, liqMove: num })
-        .nullish(),
-    })
-    .nullish(),
 });
 const options = { timeoutMs: 7000, retries: 0 };
 const vaultCache = swr('lockstep-vaults-v5', 60000, async () => {
@@ -161,12 +146,11 @@ const vaultCache = swr('lockstep-vaults-v5', 60000, async () => {
   };
 });
 
-const marketCache = swr('lockstep-markets-v2', 60000, async () => {
+const marketCache = swr('lockstep-markets-v3', 60000, async () => {
   const feed = await fetchJson<z.infer<typeof marketFeed>>(origin + '/opportunities', {
     ...options,
     schema: marketFeed,
   });
-  // Chain-specific Tenor loan rows repeat the venue previews. Only list direct options/perp markets.
   const seen = new Set<string>();
   const rows = feed.opportunities.flatMap((raw) => {
     const result = marketEntry.safeParse(raw);
@@ -174,7 +158,7 @@ const marketCache = swr('lockstep-markets-v2', 60000, async () => {
     const { slug, underlying, network, maturity, previews, funding, basis, chain, perp } = result.data;
     if (seen.has(slug)) return [];
     seen.add(slug);
-    const { direction, apy, apyStress, breakevenFundingApr, gate } = previews.optionsPerp;
+    const { direction, apy, leverage, apyStress, breakevenFundingApr, gate } = previews.optionsPerp;
     return [
       {
         slug,
@@ -182,11 +166,12 @@ const marketCache = swr('lockstep-markets-v2', 60000, async () => {
         funding,
         quote: chain?.quotes.find((q) => q.strike === basis?.strike),
         future: perp,
-        historyKey: (network === 'derive' ? '' : network === 'hypercall' ? 'hl:' : 'paradex:') + underlying,
+        historyKey: (network === 'derive' ? '' : 'paradex:') + underlying,
         venue: network,
         expiry: maturity * 1000,
         perp: direction === 'buyFwd' ? 'short' : 'long',
         apy,
+        leverage,
         apyStress,
         breakevenFundingApr,
         open: gate.open,
@@ -194,51 +179,11 @@ const marketCache = swr('lockstep-markets-v2', 60000, async () => {
     ];
   });
   const history = Object.fromEntries(
-    [...new Set(rows.map((r) => r.historyKey))].map((k) => [k, feed.fundingDaily[k]?.slice(-365) ?? []]),
+    [...new Set(rows.map((r) => r.historyKey))].map((k) => [k, feed.fundingDaily[k]?.slice(-400) ?? []]),
   );
-  // Loan hedges have separate assumptions and are never used as executable forward quotes.
-  const hedges = feed.opportunities.flatMap((raw) => {
-    const result = loanEntry.safeParse(raw);
-    if (!result.success) return [];
-    const {
-      network,
-      marketId,
-      underlying,
-      loanSymbol,
-      collateralSymbol,
-      maturity,
-      preview,
-      previews,
-      capacity,
-      bestBorrowApr,
-    } = result.data;
-    const common = {
-      asset: underlying,
-      venue: network,
-      loanSymbol,
-      collateralSymbol,
-      expiry: maturity * 1000,
-      capacity,
-      borrowApr: bestBorrowApr,
-    };
-    const slug = marketId + '-' + maturity;
-    const rows = [];
-    if (preview) rows.push({ ...common, slug: 'fixed-' + slug, strategy: 'fixed', ...preview });
-    if (previews?.lendPerp)
-      rows.push({
-        ...common,
-        slug: 'funding-' + slug,
-        strategy: 'funding',
-        ...previews.lendPerp,
-        venue: network,
-        hedgeVenue: previews.lendPerp.venue,
-      });
-    return rows;
-  });
   return {
     updatedAt: feed.updatedAt,
     history,
-    hedges: hedges.sort((a, b) => b.apy - a.apy),
     rows: rows.sort((a, b) => b.apy - a.apy),
   };
 });
@@ -258,6 +203,5 @@ async function snapshot<T extends { updatedAt: number }>(cache: Swr<T>, delayedM
 export async function lockstepYield() {
   const [vaults, markets] = await Promise.all([snapshot(vaultCache, 360000), snapshot(marketCache, 180000)]);
   if (markets) markets.rows = markets.rows.filter((r) => r.expiry > Date.now());
-  if (markets) markets.hedges = markets.hedges.filter((r) => r.expiry > Date.now());
   return { vaults, markets };
 }

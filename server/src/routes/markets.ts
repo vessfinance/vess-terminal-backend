@@ -4,6 +4,9 @@ import { Hono } from 'hono';
 import { perpsCache } from '../services/perps/index.js';
 import { ratesCache } from '../services/rates/index.js';
 import { lockstepYield } from '../services/lockstep.js';
+import { bodyLimit } from 'hono/body-limit';
+import { rateLimit } from '../lib/rateLimit.js';
+import { marginRequest, positionMargin } from '../services/deriveMargin.js';
 import { lockstepStats } from '../services/lockstepStats.js';
 import { portfolioTokens } from '../services/portfolio.js';
 
@@ -14,6 +17,14 @@ export const markets = new Hono()
     if (!data.vaults && !data.markets)
       return c.json({ error: { code: 'LOCKSTEP_UNAVAILABLE', message: 'Lockstep data temporarily unavailable' } }, 503);
     return c.json(data);
+  })
+  .post('/yield/margin', bodyLimit({ maxSize: 4096 }), rateLimit('yield-margin', 60, 60_000), async (c) => {
+    c.header('cache-control', 'no-store');
+    const request = marginRequest.safeParse(await c.req.json().catch(() => null));
+    if (!request.success) return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid positions.' } }, 400);
+    const margin = await positionMargin(request.data).catch(() => null);
+    if (!margin) return c.json({ error: { code: 'MARGIN_UNAVAILABLE', message: 'Derive margin unavailable' } }, 502);
+    return c.json(margin);
   })
   .get('/yield/stats', async (c) => {
     const data = await lockstepStats();
