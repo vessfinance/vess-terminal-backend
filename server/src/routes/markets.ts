@@ -6,6 +6,7 @@ import { ratesCache } from '../services/rates/index.js';
 import { lockstepYield } from '../services/lockstep.js';
 import { bodyLimit } from 'hono/body-limit';
 import { rateLimit } from '../lib/rateLimit.js';
+import { relay } from '../lib/relay.js';
 import { marginRequest, positionMargin } from '../services/deriveMargin.js';
 import { lockstepStats } from '../services/lockstepStats.js';
 import { portfolioTokens } from '../services/portfolio.js';
@@ -32,6 +33,14 @@ export const markets = new Hono()
     if (!data.stats && !data.volume)
       return c.json({ error: { code: 'STATS_UNAVAILABLE', message: 'Lockstep stats temporarily unavailable' } }, 503);
     return c.json(data);
+  })
+  // Claimable rewards of one wallet. Merkl sends no CORS headers, so browsers cannot ask it directly. The address is in the
+  // query, which the access log leaves out.
+  .get('/merkl/rewards', rateLimit('merkl-rewards', 30, 60_000), async (c) => {
+    const owner = c.req.query('owner') ?? '';
+    if (!/^0x[0-9a-f]{40}$/i.test(owner))
+      return c.json({ error: { code: 'BAD_REQUEST', message: 'Invalid wallet.' } }, 400);
+    return relay(c, 'Merkl', 'https://api.merkl.xyz/v4/users/' + owner.toLowerCase() + '/rewards/summary', {});
   })
   .get('/portfolio/tokens', async (c) => {
     const { value, stale } = await portfolioTokens.get();

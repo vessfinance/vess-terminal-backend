@@ -220,6 +220,61 @@ it('publishes Derive contracts ahead of REST prices', async () => {
   expect(rows[0]).toMatchObject({ u: 'ETH', k: 1000, bid: 10, ask: 12, idx: 1200 });
 });
 
+it('lists the other Derive markets when one has no options yet or does not answer', async () => {
+  const option = (cur: string) => ({
+    instrument_name: cur + '-20300101-1000-C',
+    base_asset_address: address,
+    option_details: { expiry: 4e9, strike: '1000', option_type: 'C' },
+  });
+  let broken = '';
+  fixture((url, body) => {
+    if (url.endsWith('universes'))
+      return {
+        result: [
+          { managers: [{ margin_type: 'SM', instruments: ['ETH-OPTION', 'ADA-OPTION', 'SOL-OPTION'], manager_id: 1 }] },
+        ],
+      };
+    if (!url.endsWith('instruments')) return { result: { tickers: {} } };
+    const { currency } = JSON.parse(body);
+    if (currency === 'ADA') return { error: { code: 12001, message: 'Instrument not found' } };
+    if (currency === broken) return { error: { code: -32000, message: 'Internal error' } };
+    return { result: { instruments: [option(currency)] } };
+  });
+  const names = async () => (await deriveChains(() => {})).map((r) => r.u).sort();
+  expect(await names()).toEqual(['ETH', 'SOL']);
+  broken = 'SOL'; // its last contracts stay
+  expect(await names()).toEqual(['ETH', 'SOL']);
+});
+it('asks Tenor again only for markets with offers and a share of the quiet ones', async () => {
+  vi.resetModules();
+  const { fixedRates } = await import('../src/services/rates/tenor.js');
+  const hex = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+  const list = Array.from({ length: 20 }, (_, n) => ({ market_id: hex(n), loan_token: loan, collaterals: [] }));
+  let asked: string[] = [],
+    down = false;
+  fixture((url) => {
+    if (!url.includes('term-structure')) return { data: url.endsWith('chain_id=1') ? list : [] };
+    asked.push(url);
+    const live = url.includes(hex(3));
+    if (live && down) return 'not an answer';
+    return {
+      data: [{ status: 'active', maturity_id: id, matures_at: 4e9, lend_rate: live ? '0.05' : null, lend_liquidity: '1' }],
+    };
+  });
+  expect(await fixedRates()).toHaveLength(1);
+  expect(asked).toHaveLength(20);
+  const quiet = new Set<string>();
+  for (let round = 0; round < 5; round++) {
+    asked = [];
+    down = round === 2; // a market that misses a turn keeps its last rate
+    expect(await fixedRates()).toHaveLength(1);
+    expect(asked.length).toBeLessThan(6);
+    expect(asked.some((url) => url.includes(hex(3)))).toBe(true);
+    for (const url of asked) quiet.add(url);
+  }
+  expect(quiet.size).toBe(20);
+});
+
 it('reads the room left in a vault from its supply queue', () => {
   const at = (supplyQueueIndex: number | null, supplyCapUsd: number | null, supplyAssetsUsd: number | null) => ({
     supplyQueueIndex, supplyCapUsd, supplyAssetsUsd,

@@ -104,7 +104,8 @@ const marketEntry = z.object({
     }),
   }),
 });
-const options = { timeoutMs: 7000, retries: 0 };
+// Answers in under a second, so a request that hangs is tried once more instead of being waited for.
+const options = { timeoutMs: 5000, retries: 1 };
 const vaultCache = swr('lockstep-vaults-v5', 60000, async () => {
   const feed = await fetchJson<z.infer<typeof vaultFeed>>(origin + '/vaults', { ...options, schema: vaultFeed });
   const rows = vaults.flatMap((vault) => {
@@ -198,6 +199,11 @@ async function snapshot<T extends { updatedAt: number }>(cache: Swr<T>, delayedM
     ...result.value,
     stale: age > delayedMs || (result.stale && (result.ageMs >= 120000 || !!cache.status().lastError)),
   };
+}
+
+export function warmLockstep() {
+  vaultCache.warm();
+  marketCache.warm();
 }
 
 export async function lockstepYield() {

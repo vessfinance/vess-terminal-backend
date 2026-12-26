@@ -32,8 +32,8 @@ export function optionsSnapshot() {
   const rows = cached?.value ?? firstChains;
   const { lastError } = deriveCache.status();
   const errors: OptionsIndex['errors'] = {};
-  if (lastError) errors.derive = lastError;
-  else if (!cached) errors.derive = 'still loading';
+  // One failed refresh is not an outage. The last contracts are served, and prices come from the live stream.
+  if (!cached || cached.expired) errors.derive = lastError ?? 'still loading';
 
   const now = Date.now() / 1000;
   if (!ladder || ladder.rows !== rows || ladder.count !== rows.length || ladder.nextExpiry <= now) {

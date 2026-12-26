@@ -1,4 +1,5 @@
 import { fetchJson, mapLimit } from '../../lib/http.js';
+import { errMsg, log } from '../../lib/log.js';
 import type { OptionRow } from '../../types.js';
 import { norm } from '../perps/common.js';
 
@@ -45,6 +46,9 @@ interface DTicker {
   stats?: { oi?: string; v?: string };
 }
 
+// The last contracts of each currency, for when only that one fails.
+const lastOf = new Map<string, OptionRow[]>();
+
 export async function deriveChains(publish: (rows: OptionRow[]) => void): Promise<OptionRow[]> {
   const universes = await derive<{ managers: { manager_id: number; margin_type: string; instruments: string[] }[] }[]>(
     'public/get_risk_universes',
@@ -59,8 +63,33 @@ export async function deriveChains(publish: (rows: OptionRow[]) => void): Promis
   const currencies = [...mgr.keys()].sort((a, b) => Number(b === 'ETH') - Number(a === 'ETH'));
   // Publish the instruments immediately. REST expiry snapshots are a fallback for
   // clients without a live subscription, and must not block later currencies.
-  const expiries = new Map<string, OptionRow[]>();
+  let answered = 0,
+    firstError: unknown;
   await mapLimit(currencies, 4, async (cur) => {
+    const rows: OptionRow[] = [];
+    try {
+      await instrumentsOf(cur, rows);
+      answered++;
+      lastOf.set(cur, rows);
+    } catch (e) {
+      // Derive names a currency before its first option is listed.
+      if (/instrument not found/i.test(errMsg(e))) {
+        answered++;
+        lastOf.delete(cur);
+        return;
+      }
+      firstError ??= e;
+      log.warn('derive currency failed', { currency: cur, error: errMsg(e) });
+      // The contracts are still right. Their prices are not, until the tickers below or the live stream fill them.
+      const got = new Set(rows.map((row) => row.id));
+      for (const row of lastOf.get(cur) ?? [])
+        if (row.exp * 1000 > Date.now() && !got.has(row.id))
+          out.push({ ...row, bid: null, ask: null, bidSz: null, askSz: null, mark: null });
+    }
+  });
+  if (!answered && firstError) throw firstError;
+
+  async function instrumentsOf(cur: string, rows: OptionRow[]) {
     for (let page = 1; page <= 20; page++) {
       const { instruments } = await derive<{ instruments: DInstrument[] }>('public/get_all_instruments', {
         instrument_type: 'option',
@@ -110,16 +139,20 @@ export async function deriveChains(publish: (rows: OptionRow[]) => void): Promis
             cur,
           },
         };
-        const key = cur + ':' + row.id.split('-')[1];
-        if (!expiries.has(key)) expiries.set(key, []);
-        expiries.get(key)!.push(row);
+        rows.push(row);
         out.push(row);
       }
       publish(out);
       if (instruments.length < 1000) break;
     }
-  });
+  }
   if (!out.length) throw Error('No valid Derive instruments');
+  const expiries = new Map<string, OptionRow[]>();
+  for (const row of out) {
+    const key = row.id.replace(/^([^-]+)-([^-]+)-.*$/, '$1:$2');
+    if (!expiries.has(key)) expiries.set(key, []);
+    expiries.get(key)!.push(row);
+  }
   await mapLimit([...expiries], 4, async ([key, list]) => {
     const [currency, expiry_date] = key.split(':');
     try {

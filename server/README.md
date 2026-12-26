@@ -27,6 +27,7 @@ From the repository root, `docker compose up --build` mounts a persistent cache 
 | `GET /api/yield/stats` | Anonymous totals and open positions from the Lockstep keeper, plus Derive's trading volume for the `lockstep` referral code. Read-only. | 60 s, volume 5 min |
 | `GET /api/perps` | Every perp market on Hyperliquid (incl. HIP-3), GMX, gTrade, Lighter, Aster, dYdX | 15 s |
 | `GET/POST /api/tenor?path=/v1/...` | Allow-listed relay to Tenor (quotes, prepares, positions). GET 90/min, prepares 10/min, quotes 60/min per IP | catalog 20 s |
+| `GET /api/merkl/rewards?owner=0x…` | Relay to a wallet's claimable Merkl rewards. 30/min per IP | none |
 | `GET /api/options` | Derive assets and expiries. `?u=ETH` returns the ETH ladder. Expiries appear progressively during startup. | 90 s |
 | `GET /api/options/rysk` | Covered call and cash-secured put markets from the Rysk V12 inventory. Both options endpoints can return pending data during startup. | 30 s |
 | `POST /api/derive/<public\|private>/<method>` | Allow-listed relay to Derive's JSON-RPC (its API refuses browser origins). User's signed `X-Derive*` headers pass through | none |
@@ -61,7 +62,9 @@ Run `npm --prefix server test -- test/capacity.test.ts test/cold-start.test.ts t
   refresh runs; concurrent requests share one upstream fetch. `Cache-Control` headers let a CDN absorb more.
   Each cache is snapshotted to `CACHE_DIR` (default `.cache/`), so after a restart the last data is served instantly
   while a refresh runs (snapshots older than 24 h are ignored).
-- **Partial outages**: each source keeps its last good data. A failing source shows up in `errors`; the rest are served.
+- **Partial outages**: each source keeps its last good data. `errors` only names a source whose data is missing or over 10 minutes old (5 for perps). Single failed refreshes only go to the server's log and `/health`.
+- **After a restart**: the saved snapshot is served at once, and `pending` lists the feeds whose first refresh is still running.
+- **Tenor**: rates come one market at a time. Markets with offers are read on every refresh, the quiet ones every fifth.
 - **Upstream calls**: 12 s timeout, 2 retries with backoff on network errors / 429 / 5xx, limited concurrency on Pendle and Tenor.
 - **Security**: CORS allow-list (`CORS_ORIGINS`), secure headers, 64 KB body limit, relay path allow-list, JSON-only bodies,
   per-IP rate limits, secrets only from env.

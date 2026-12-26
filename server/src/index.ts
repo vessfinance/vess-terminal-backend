@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { errMsg, log } from './lib/log.js';
 import { perpsCache } from './services/perps/index.js';
 import { ratesCache } from './services/rates/index.js';
+import { warmLockstep } from './services/lockstep.js';
 import { warmOptions } from './services/options/index.js';
 
 const app = createApp();
@@ -26,6 +27,7 @@ server.on('error', (e: NodeJS.ErrnoException) => {
 ratesCache.warm();
 perpsCache.warm();
 warmOptions();
+warmLockstep();
 
 const refresh = setInterval(
   () => {

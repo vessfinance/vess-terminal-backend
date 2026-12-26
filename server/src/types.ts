@@ -97,10 +97,10 @@ export interface FixedRow {
 export type RateRow = BorrowRow | LendRow | PtRow | FixedRow;
 
 export interface RatesPayload {
-  pending?: ('pt' | 'pts' | 'fixed' | 'merkl')[];
+  pending?: ('rates' | 'pt' | 'pts' | 'fixed' | 'merkl')[]; // still loading, also when an old snapshot is served meanwhile
   updatedAt: string | null;
   ethUsd: number | null;
-  errors: Record<string, string>; // source → last error (its previous data is still served)
+  errors: Record<string, string>; // source → last error, once its data is missing or over 10 minutes old
   rates: BorrowRow[];     // USDC/USDT against ETH, what leverage uses
   loans: BorrowRow[];     // every dollar loan against every supported collateral, `rates` included
   lend: LendRow[]; pt: PtRow[]; pts: PtMarket[]; fixed: FixedRow[];

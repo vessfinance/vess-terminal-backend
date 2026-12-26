@@ -1,5 +1,5 @@
 // HTTP behaviour that needs no upstream: validation, limits, errors, CORS.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 
 const app = createApp();
@@ -23,6 +23,18 @@ describe('api', () => {
       expect(r.status, p).toBe(400); expect((await json(r)).error.code).toBe('NOT_ALLOWED');
     }
     expect((await post('/v1/access', '{}')).status).toBe(400);
+  });
+  it('asks Merkl for one valid wallet only', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => { asked.push(url); return Response.json([]); });
+    try {
+      expect((await app.request('/api/merkl/rewards?owner=0x12/../..')).status).toBe(400);
+      expect((await app.request('/api/merkl/rewards')).status).toBe(400);
+      const res = await app.request('/api/merkl/rewards?owner=0x' + 'AB'.repeat(20));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(asked).toEqual(['https://api.merkl.xyz/v4/users/0x' + 'ab'.repeat(20) + '/rewards/summary']);
+    } finally { vi.unstubAllGlobals(); }
   });
   it('tenor relay validates JSON and size', async () => {
     expect((await json(await post('/v1/quotes', 'not json'))).error.code).toBe('BAD_JSON');

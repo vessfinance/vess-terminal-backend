@@ -1,7 +1,7 @@
 import { validated, perpSchema } from '../../lib/marketSchemas.js';
 import { config } from '../../config.js';
-// Every perp market on six venues, normalized so the frontend can compare them. A failing venue is reported in
-// `errors` and left out; the others are still served.
+// Every perp market on six venues, normalized so the frontend can compare them. A failing venue keeps
+// its last rows, and is reported in `errors` once those are missing or over 5 minutes old.
 import { swr, timed } from '../../lib/cache.js';
 import { errMsg, log } from '../../lib/log.js';
 import type { PerpRow, PerpsPayload, Venue } from '../../types.js';
@@ -11,14 +11,24 @@ import { gmx } from './gmx.js';
 import { gtrade } from './gtrade.js';
 import { hyperliquid } from './hyperliquid.js';
 
+const TOO_OLD = 5 * 60_000;
+const goodAt: Partial<Record<Venue, number>> = {};
+
 async function build(): Promise<PerpsPayload> {
-  const errors: PerpsPayload['errors'] = {};
+  const errors: PerpsPayload['errors'] = {},
+    down = new Set<Venue>(),
+    previous = perpsCache.peek();
   const safe = async <T>(v: Venue, p: Promise<T>, empty: T): Promise<T> => {
     try {
-      return await timed(v, p);
+      const result = await timed(v, p);
+      goodAt[v] = Date.now();
+      return result;
     } catch (e) {
-      errors[v] = errMsg(e);
-      log.warn('venue failed', { venue: v, error: errors[v] });
+      const error = errMsg(e);
+      down.add(v);
+      goodAt[v] ??= previous?.rows.some((r) => r.v === v) ? previous.at : 0; // a restart starts from the saved rows
+      if (Date.now() - goodAt[v] > TOO_OLD) errors[v] = error;
+      log.warn('venue failed', { venue: v, error });
       return empty;
     }
   };
@@ -38,12 +48,11 @@ async function build(): Promise<PerpsPayload> {
     for (const k of ['ch', 'vol', 'oi', 'fl', 'fs'] as const) if (r[k] != null && !Number.isFinite(r[k])) r[k] = null;
   if (!rows.length) throw new Error('every perp venue failed'); // don't replace good cached data with nothing
   // Preserve market identity for account lookups when a venue drops out of this
-  // refresh. A stale venue must remain visibly flagged in the response.
-  const previous = perpsCache.peek();
+  // refresh. A venue whose rows are too old must remain visibly flagged in the response.
   if (previous) {
-    for (const row of previous.rows) if (errors[row.v]) rows.push(row);
+    for (const row of previous.rows) if (down.has(row.v)) rows.push(row);
   }
-  return { at: Date.now(), errors, rows, gmxAll: errors.gmx && previous ? previous.gmxAll : gm.all };
+  return { at: Date.now(), errors, rows, gmxAll: down.has('gmx') && previous ? previous.gmxAll : gm.all };
 }
 
 /** Fresh for 15 s; up to 5 min stale while a refresh runs. */
