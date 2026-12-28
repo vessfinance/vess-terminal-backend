@@ -30,6 +30,7 @@ const Env = z.object({
   CORS_ORIGINS: z.string().default('http://localhost:5173,http://localhost:3000'),
   // Behind a load balancer / CDN: take the client IP from X-Forwarded-For (used by rate limiting).
   TRUST_PROXY: bool,
+  NEAR_INTENTS_JWT: z.string().min(1).optional(),
   // Tenor "trade"-scope key (contact@tenor.finance): 120 prepares/min instead of the shared keyless 15. Server-side only.
   TENOR_API_KEY: z.string().min(1).optional(),
   // Ethereum RPC for on-chain reads (SparkLend). Use a paid endpoint in production.

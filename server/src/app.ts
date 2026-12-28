@@ -9,6 +9,7 @@ import { perpsCache } from './services/perps/index.js';
 import { cacheStatuses, sourceDurations } from './lib/cache.js';
 import { errMsg, log } from './lib/log.js';
 import { markets } from './routes/markets.js';
+import { privacy } from './routes/privacy.js';
 import { tenor } from './routes/tenor.js';
 import { options } from './routes/options.js';
 import { deriveRelay } from './routes/venueRelay.js';
@@ -168,6 +169,7 @@ export function createApp() {
     return c.json({ ready }, ready ? 200 : 503);
   });
   app.route('/api', markets);
+  app.route('/api/privacy', privacy);
   app.route('/api/tenor', tenor);
   app.route('/api/options', options);
   app.route('/api/derive', deriveRelay);
